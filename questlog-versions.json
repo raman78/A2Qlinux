@@ -24,14 +24,12 @@
    "size": 129748160
   },
   "0.1.58": {
-   "checked_at": "2026-11-28T17:32:12Z",
-   "checked_by": "0.8.0 (source checkout)",
-   "fits": false,
+   "checked_at": "2026-11-28T19:53:05Z",
+   "checked_by": "0.8.1 (source checkout)",
+   "fits": true,
    "issue": 7,
    "path": "questlog-setup-0.1.58.exe",
-   "problems": [
-    "it uses Electron 44.11.3, not yet checked (known: 44.5.1); its tray icon id and session end need reading in that version's source"
-   ],
+   "problems": [],
    "sha512": "0g05nbtZYW/Q9gNXhSR6hAluhXH1UBZB03afrQ0C10xuY044ZI3jMpD4y+CpVtqzxhx2XiEJdGjUHB9J/3e4Mg==",
    "sha512_from": "latest.yml",
    "size": 130134520
