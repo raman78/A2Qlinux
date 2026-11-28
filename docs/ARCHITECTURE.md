@@ -1860,10 +1860,22 @@ automatic update
 | the eleven pcap calls in §4.1 | `bridge/wpcap_bridge.c` | `grep -ohE 'pcap_[a-z_]+\(' …/.output/electron/*.cjs …/workers/aion-2/*.cjs \| sort -u` in the unpacked `app.asar`: since 0.1.54 the calls sit in a shared chunk (`game-<hash>.cjs`) that `combat.cjs` loads with `require("../../game-<hash>.cjs")`; `required_modules` follows such relative requires |
 | the capture device is picked by the game connection's address, listing anew per connection | §4.3 | `grep -c 'addresses.includes(' …/workers/aion-2/combat.cjs` |
 | link types decoded: 1, 0, 108, 12, 101 (`QUESTLOG_LINKTYPES`) | §4.3 | by hand only: in `combat.cjs`, the function that reads source and destination from a frame, given the frame and `linkType`; its comparisons name the accepted types |
-| Electron 44.5.1 (`KNOWN_ELECTRON`): tray icon id 3, `WM_ENDSESSION` ending the process | `questlog_ctl.exe` | `grep -aoE 'Electron/[0-9.]+' Questlog.exe`; for another version read `notify_icon_host.cc` and `native_window_views_win.cc` |
+| Electron 44.5.1 or 44.11.3 (`KNOWN_ELECTRON`): tray icon id 3, `WM_ENDSESSION` ending the process | `questlog_ctl.exe` | `grep -aoE 'Electron/[0-9.]+' Questlog.exe`; for another version read `notify_icon_host.cc` and `native_window_views_win.cc` |
 | `second-instance` shows the window | §6.3 | ``grep -oE 'on\(["`]second-instance["`],.{0,60}' main.cjs``: the handler is the window's `show` itself (`m.show`), or since 0.1.56 a function that calls it first, `(e,t)=>{h.show(),h.openLink(t)}`; `openLink` follows a `questlog://` link among the arguments, which the second start never passes. Since 0.1.54 the bundler writes strings in backticks |
 | overlay windows non-activatable (`focusable: false`) | §6.1 | `grep -c 'focusable:!1' main.cjs` |
 | `resources/icon.png` in `app.asar`: a white Q on a dark tile | `a2qlinux_icon` (§12) | rerun `a2qlinux-setup` and look at `~/.local/share/icons/a2qlinux.png` |
+
+**Electron 44.11.3** (Questlog 0.1.58, 28 November 2026) was added after
+reading its source against 44.5.1's: `notify_icon_host.cc` and
+`notify_icon.cc` are identical, so the icon id is still `kBaseIconId` (2)
++ 1, and the `WM_ENDSESSION` case of `native_window_views_win.cc` is
+unchanged. That file's other changes concern only windows that forward
+mouse events while ignoring them (`setIgnoreMouseEvents(true, {forward:
+true})`), which Questlog never asks for: its `main.cjs` calls
+`setIgnoreMouseEvents` with one argument only. Then checked on 0.1.58
+itself in a throwaway prefix under `xvfb-run`: `hide-tray` and `show-tray`
+found the icon with id 3, and after `end-session` none of Questlog's
+processes was left at the first look, 0.1 s later.
 
 ## 11. Open questions
 

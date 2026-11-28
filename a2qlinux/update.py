@@ -51,7 +51,7 @@ PCAP_CALLS = {"pcap_close", "pcap_compile", "pcap_datalink", "pcap_findalldevs",
               "pcap_setnonblock"}
 # Electron versions whose tray icon id and WM_ENDSESSION handling were read in
 # their source (questlog_ctl.exe depends on both; docs/ARCHITECTURE.md §10).
-KNOWN_ELECTRON = {"44.5.1"}
+KNOWN_ELECTRON = {"44.5.1", "44.11.3"}
 STATE_FILE = "staged.json"
 # The CDN refuses Python's default User-Agent (403); it accepts one that names us.
 USER_AGENT = "A2Qlinux (Questlog updater for Linux)"

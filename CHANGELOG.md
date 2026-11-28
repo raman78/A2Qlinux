@@ -3,6 +3,15 @@
 What changed for players, release by release. Technical details are in
 `docs/ARCHITECTURE.md`.
 
+## [Unreleased]
+
+### Fixed
+- Questlog 0.1.58 is installed again. A2Qlinux had refused it ("it uses
+  Electron 44.11.3, not yet checked") because Questlog moved to a newer
+  version of the framework it is built on; the parts A2Qlinux relies on
+  (hiding Questlog's own tray icon, quitting it) work with it as before.
+  Players get it at the next update check after updating A2Qlinux.
+
 ## [0.8.0] — 2026-11-18
 
 ### Added
