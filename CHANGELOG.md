@@ -3,7 +3,7 @@
 What changed for players, release by release. Technical details are in
 `docs/ARCHITECTURE.md`.
 
-## [Unreleased]
+## [0.8.1] — 2026-11-28
 
 ### Fixed
 - Questlog 0.1.58 is installed again. A2Qlinux had refused it ("it uses
