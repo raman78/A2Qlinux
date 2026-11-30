@@ -3,6 +3,15 @@
 What changed for players, release by release. Technical details are in
 `docs/ARCHITECTURE.md`.
 
+## [Unreleased]
+
+### Fixed
+- `a2qlinux --diagnose` and `a2qlinux-setup` no longer call a working
+  Steam launch option a problem when it is written with `~`, as in
+  `~/.local/bin/a2qlinux-steam %command%`. Steam understands `~` there, so
+  the game and Questlog always started fine; only the check got it wrong
+  and told you to change it.
+
 ## [0.8.1] — 2026-11-28
 
 ### Fixed

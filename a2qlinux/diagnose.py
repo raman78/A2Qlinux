@@ -121,6 +121,8 @@ def judge_launch_option(option, ours):
     wrapper = named[0]
     if "/" not in wrapper:
         return PROBLEM, f"{option!r} names a2qlinux-steam without its folder, which Steam cannot find; {set_it}"
+    # Steam runs the option through /bin/sh, which expands ~ and $HOME; read the path as the shell does.
+    wrapper = os.path.expanduser(os.path.expandvars(wrapper))
     if not Path(wrapper).exists():
         return PROBLEM, f"{option!r} points at {wrapper}, which does not exist (moved or uninstalled?); {set_it}"
     try:

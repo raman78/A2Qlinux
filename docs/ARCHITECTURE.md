@@ -1756,7 +1756,11 @@ safe at any time, the game running or not. In order:
    of §5.2 still lets the game start); without `a2qlinux-steam`; no
    `%command%` (the game never starts); `a2qlinux-steam` without its
    folder (Steam does not find it, §5.1); a path that does not exist; a
-   path that is another installation's. Words before it, such as
+   path that is another installation's. The path is read as the shell
+   reads it, with `~`, `$HOME` and other variables expanded: Steam runs the
+   option through `/bin/sh -c` (seen in the process list of a running
+   game), and `~/.local/bin/a2qlinux-steam %command%` works (issue #6,
+   where `--diagnose` called that path missing until this was fixed). Words before it, such as
    `PROTON_FSR4_UPGRADE=1`, are left alone. `a2qlinux-setup` uses the same
    judgement at its end (`launch_option_step`): "set", or the line to paste,
    or a problem when the option keeps the game from starting. Steam

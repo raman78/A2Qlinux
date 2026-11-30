@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import unittest.mock
 import urllib.parse
 from pathlib import Path
 
@@ -66,6 +67,17 @@ class LaunchOptionTest(unittest.TestCase):
         for option, level in cases.items():
             with self.subTest(option=option):
                 self.assertEqual(d.judge_launch_option(option, ours)[0], level)
+
+    def test_home_written_as_the_shell_writes_it(self):
+        # Steam runs the launch option through /bin/sh, which expands ~ and $HOME
+        # (issue #6: "~/.local/bin/a2qlinux-steam %command%" ran, yet was reported missing).
+        ours = str(self.ours)
+        with unittest.mock.patch.dict("os.environ", {"HOME": str(self.root)}):
+            for option in ("~/bin/a2qlinux-steam %command%", "$HOME/bin/a2qlinux-steam %command%",
+                           "${HOME}/bin/a2qlinux-steam %command%"):
+                with self.subTest(option=option):
+                    self.assertEqual(d.judge_launch_option(option, ours), (d.OK, option))
+            self.assertEqual(d.judge_launch_option("~/gone/a2qlinux-steam %command%", ours)[0], d.PROBLEM)
 
 
 class AnonymiserTest(unittest.TestCase):
