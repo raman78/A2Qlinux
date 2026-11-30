@@ -265,6 +265,12 @@ Questlog starts.
 - With Questlog's full window open behind the game, clicks in the game stay
   in the game. To work in Questlog's window, switch to it with Alt+Tab, the
   taskbar or the tray icon.
+- While the game is in front and its screen covers Questlog's window,
+  Questlog stops drawing that window, and it turns black. You see this in
+  the desktop's window overview and Alt+Tab previews. This is how Questlog
+  itself works, not a fault, and the overlays keep working. As soon as
+  you switch to the window or click into it, its contents come back. On
+  another monitor the window stays readable during play.
 - You can quit Questlog during play and start it again from the menu; the
   game keeps running. After such a restart the **Tracker Map** overlay stays
   empty, and the meter shows no fights, until you change zone or log in

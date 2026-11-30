@@ -1479,6 +1479,62 @@ come back with the game. Whether the KDE overlays' script (§6.8) is still
 needed for Black Market Cards once Questlog hides the HUD itself is open
 (§11).
 
+### 6.13 Questlog's main window turns black while the game covers it
+
+**Symptom** (issue #6, GNOME 51.1, Questlog 0.1.58). While the game is in
+front, Questlog's main window is a plain dark rectangle: in GNOME's
+Overview and Alt+Tab thumbnails, and on screen wherever the window shows.
+Clicking into it or switching to it brings its contents back at once; the
+overlays keep working the whole time. On a second monitor the window stays
+readable.
+
+**Cause: Questlog's own design, not a fault.** Questlog's main process
+(`.output/electron/main.cjs`) runs a timer every 100 ms that asks whether
+the main window is *covered*: whether the foreground window (Windows'
+`GetForegroundWindow`, which Questlog calls through koffi) is the game's
+window and the game's area fully contains the main window's content area.
+While that holds, Questlog hides the views that make up the window (the
+page, the sidebar and its own title bar), and what remains is the window's
+background colour, `#0d0d0d`. As soon as either condition breaks (another
+window comes to the foreground, or the main window is moved partly off the
+game's area, onto another monitor for example), the views show again
+within 100 ms.
+
+The check takes a window inside the area of the game in front to be
+*below* the game, as it is on Windows, where the window in front is on top
+of the windows it overlaps (unless they are topmost). On Linux the desktop
+decides the stacking, and the two questions can differ:
+
+| Main window | What the player sees |
+|---|---|
+| below the game, on its monitor (usual case) | nothing: the game hides it; only thumbnails show black |
+| on another monitor | readable: the game's area does not contain it |
+| above the game while the game is the foreground window | a black rectangle over the game |
+
+**Measured.** With a stand-in game (a full-screen Windows window, plus a
+splash window that closes after a few seconds) in a throwaway prefix, under
+headless GNOME (`mutter --headless --wayland`, one and two virtual
+monitors) and KWin (`kwin_wayland --virtual`), with plain Wine and with
+proton-cachyos-slr (29-30 November 2026): the focused game was stacked
+above Questlog every time, and Questlog's window was readable on the second
+monitor. Black over the game appeared only after Questlog's main window was
+set to Always on Top in the window manager. In issue #6 the player's
+`xprop` capture, taken while the window was black, showed the full-screen
+game focused at the top of `_NET_CLIENT_LIST_STACKING` and Questlog
+beneath it; clicking the black window restored it at once with no "not
+responding" from GNOME, and the overlays updated live. Questlog over the
+game's *splash screen* at startup is ordinary stacking: the splash is a
+small window that does not take the game's place in front.
+
+**What A2Qlinux does: nothing.** A2Qlinux's focus hook (§6.12) answers
+only `IsIconic`; it does not change what `GetForegroundWindow` returns, so
+it neither causes nor prevents the hiding. Rejected: having `version.dll`
+report a different foreground window while the desktop stacks Questlog
+above the game. Questlog uses the same foreground window to decide when its
+overlays go topmost and when to show the mouse cursor for them, so a fake
+answer there reaches the overlays. The fitting change is in Questlog:
+skip the hiding while the main window is topmost or above the game.
+
 ## 7. Failure modes
 
 | Symptom | Cause | Where to look |
@@ -1504,6 +1560,7 @@ needed for Black Market Cards once Questlog hides the HUD itself is open
 | "A2Qlinux is already running in another window" | second launcher refused (I1) | use the running one |
 | "Questlog is already running in the game prefix without the capture bridge" | Questlog started outside A2Qlinux | quit it from its own tray icon |
 | Tracker Map overlay blank, and no fights in the meter ("Detecting character…"), after restarting Questlog mid-game | Questlog learns the character (`self`) and its zone only from the login (`Login_RS`) and map-enter (`PrepareEnterMap_NT`) packets; it flags the gap itself once positions or damage arrive for 5 s without a known character. The same on Windows | change zone, or log back in. Replaying earlier traffic from the launcher was rejected: without decoding it, only the whole stream since the connection began could be replayed, and Questlog would count old fights again and upload them again |
+| Questlog's main window black while the game is in front (thumbnails, or over the game); back at once on a click or Alt+Tab | Questlog hides its main window's contents while the game is the foreground window and covers it (§6.13) | none; not a fault |
 | Black Market Cards (and the overlay controls icon) never show over the full-screen game; Alt+E only flashes | KDE keeps the game above Questlog's full-screen HUD (§6.8) | `a2qlinux-setup --kde-overlays` on Plasma 6; elsewhere none |
 | `a2qlinux-setup`: "Note: KDE overlays: …" | a tool or KWin refused (§6.8); nothing else is affected | the reason in the note |
 | Questlog's Open Folder: "There is no Windows program configured to open this type of file" | the prefix has no command for opening folders (§6.10) | `a2qlinux-setup --open-folders` |
@@ -1731,9 +1788,14 @@ draws without the GPU: on Windows it turns hardware acceleration and
 DirectComposition off (`disableHardwareAcceleration`,
 `disable-direct-composition`, in its main chunk), so Chromium composes its
 windows in software and Wine shows them through its X11 driver; its GPU
-process runs only for WebGL, with ANGLE on Direct3D 11's software device
-(`--use-angle=d3d11-warp-webgl`). Its `questlog.log` holds no DXVK lines
-(checked 14 November 2026, Questlog 0.1.54).
+process runs only for WebGL, asking ANGLE for Direct3D 11's software
+device (`--use-angle=d3d11-warp-webgl`). Under Proton that request reaches
+DXVK, which does not offer the software device ("D3D11CreateDevice:
+Unsupported driver type 5" in `questlog.log`) and so creates a Direct3D 11
+device on the graphics card instead. That device never shows anything: the
+log has no DXVK `Presenter` lines, so no swapchain is created, and the
+windows still reach the screen through the X11 driver. Checked 30 November
+2026, Questlog 0.1.58, on this machine and in issue #6's log.
 
 | Line | Function | Read from | Notes |
 |---|---|---|---|
@@ -1807,9 +1869,10 @@ If even the diagnosis does not fit, it is cut with a line saying so.
 **The process snapshot** (`questlog_snapshot`, `process_snapshot`, the
 report's section "Questlog's processes now"). The logs show how Questlog
 started, not what it is doing now; a Questlog that misbehaves while it
-runs, such as a main window that turns black during play and that GNOME
-calls "not responding" while the overlays keep drawing (issue #2), needs
-the second. The snapshot lists Questlog's processes in the game prefix
+runs, such as a main window that GNOME calls "not responding" while the
+overlays keep drawing (issue #2), needs the second. A main window that is
+only black, and comes back as soon as it is clicked or switched to, is
+Questlog's own doing and not a fault (§6.13). The snapshot lists Questlog's processes in the game prefix
 and the Wine session's `wineserver`: the one without `-w`, since
 `wineserver -w` processes only wait for the session to end (§5.1).
 
