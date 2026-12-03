@@ -280,8 +280,8 @@ Questlog starts.
   This is how Questlog works on Windows too.
 - Questlog's alerts work in the overlay. Its desktop pop-up notifications do
   not work under Proton.
-- **Black Market Cards**, and moving overlays with Alt+E, need a step of
-  their own; see the next section.
+- **Black Market Cards**, and moving overlays with Alt+E, work over the
+  game since Questlog 0.1.59; see the next section.
 - Questlog's **Open Folder** buttons need a small fix too; see "Questlog's
   Open Folder buttons" below.
 
@@ -294,53 +294,46 @@ item is. It appears when you open a shop tab, while the game's mouse cursor
 is visible. Once the cursor goes away, back in the game world, the notes
 hide until you open a tab again.
 
-**Why it needs extra help on Linux.** Most of Questlog's overlays (the
-meter, alerts, the Black Market list) are small windows, and they always
-stay above the game. The cards are drawn in one transparent window that
-covers the whole screen, together with the small overlay-controls icon. So
-is Questlog's overlay editing mode: while you move and resize overlays with
-Alt+E, all of them are drawn in that one window.
-Your desktop treats a window of that size like an ordinary program window
-and keeps the full-screen game above it, so without help you never see the
-cards, and Alt+E shows only a brief flash instead of overlays you can move.
-On KDE Plasma 6, A2Qlinux can add a KDE window rule for that one
-window, the "KDE overlays". The window then shows above AION 2 while the
-game is the window in front, and turns invisible when you switch to another
-program, so the notes never hang over your other windows.
+**On Linux it works without extra steps since Questlog 0.1.59.** The cards
+now come in a window of their own. Questlog's overlay editing mode (Alt+E),
+and the small overlay-controls icon, are drawn in one transparent window
+that covers the whole screen; with older Questlog versions, desktops kept
+the full-screen game above that window, so the cards stayed hidden and
+Alt+E showed only a brief flash. Since 0.1.59 that window stays above the
+game too. When you switch to another program, the cards and the editing
+window hide, and they come back when you return to the game.
 
-| Your desktop | Black Market Cards | Alt+E (moving overlays) |
+| Questlog version | Black Market Cards | Alt+E (moving overlays) |
 |---|---|---|
-| KDE Plasma 6, KDE overlays set up | shown over the shop while the game is in front | works over the game |
-| KDE Plasma 6, KDE overlays not set up | hidden behind the game | a brief flash, nothing to move |
-| any other desktop | hidden behind the game; nothing is changed there | as before |
+| 0.1.59 and later | shown over the shop while the game is in front | works over the game |
+| older | hidden behind the game, except on KDE Plasma 6 with the KDE overlays (below) | a brief flash, except as for the cards |
 
-Warning: the KDE overlays were tested and work on KDE Plasma 6.8.2 in a
-Wayland session. Other Plasma 6 versions may behave differently, and on
-other desktops these two features are not expected to work. If the KDE
-overlays do not work on your Plasma, nothing else is affected: the cards
-and Alt+E simply stay hidden, as before, and `a2qlinux-setup
---no-kde-overlays` removes what was added.
+Checked on KDE Plasma 6.8 (Wayland). On GNOME, Alt+E was reported to work;
+the cards were not checked there.
 
 To use the cards:
 
 1. In Questlog's overlay list, turn on **Black Market Cards**. If you had
    saved your overlay list before this overlay existed, it is off: Questlog
    does not add new overlays to a list you saved.
-2. On KDE Plasma 6, run `a2qlinux-setup` and answer the question about the
-   KDE overlays with Enter (yes). If you said no earlier, this sets them up
-   without asking:
-   ```
-   a2qlinux-setup --kde-overlays
-   ```
-3. In the overlay's options, set **UI scale size** to the size of the
+2. In the overlay's options, set **UI scale size** to the size of the
    game's interface: 1 = 75 %, 2 = 80 %, 3 = 85 %, 4 = 90 %, 5 = 100 %.
    Questlog places the notes where the cards are at that size, so with the
    wrong value they land beside the cards.
-4. Open a tab in the Black Market. The notes appear on the cards.
+3. Open a tab in the Black Market. The notes appear on the cards.
 
-To remove the KDE overlays again, run `a2qlinux-setup --no-kde-overlays`.
+**The KDE overlays.** For older Questlog versions, A2Qlinux could add a KDE
+window rule and a small KDE script (the "KDE overlays") that kept that
+full-screen window above the game on KDE Plasma 6. They are no longer
+needed, and `a2qlinux-setup` no longer offers them. If you set them up
+earlier, `a2qlinux-setup` says they can go; remove them with:
+```
+a2qlinux-setup --no-kde-overlays
+```
 It takes out exactly what was added and leaves the rest of your KDE
-settings as they were.
+settings as they were. Should a later Questlog version hide the cards
+behind the game again, `a2qlinux-setup --kde-overlays` sets them up once
+more.
 
 ### Questlog's Open Folder buttons
 

@@ -985,7 +985,34 @@ down during a restart, the game may join a session that is closing. Not
 observed; the window is a few seconds, and only after a game that started
 the session itself.
 
-### 6.8 Questlog's full-screen overlay layer on KDE Plasma
+### 6.8 Questlog's full-screen overlay layer on KDE Plasma (not needed since Questlog 0.1.59)
+
+**Status: not needed since Questlog 0.1.59** (checked 3 December 2026 on
+KDE Plasma 6, game running, proton-cachyos-slr unchanged since October).
+Two things changed on Questlog's side:
+
+- Black Market Cards come in a window of their own (1727×772 on a
+  2560×1440 screen), shown while the shop is open, no longer in the HUD.
+- The HUD (2560×1440, the game's full area) is still there and still shown
+  while any widget window is over the game and during Alt+E editing, but
+  Wine now maps it unmanaged: the window's X attributes say
+  `override_redirect` 1, and it is absent from `_NET_CLIENT_LIST`. It stays
+  above the game on any desktop. Seen in two HUDs, from two starts of the
+  game; issue #6's GNOME capture (Questlog 0.1.58) also lacked the HUD
+  among the managed windows, and the player reported Alt+E working there.
+
+With the KDE overlays removed, the cards showed over the shop, Alt+E
+editing moved overlays over the game, and the cards and HUD hid together on
+Alt+Tab to another program and came back with the game (Questlog's own
+hiding, §6.12). Questlog's code that creates, sizes and shows the HUD is
+the same in 0.1.58 and 0.1.59, so why Wine now leaves the window unmanaged
+was not traced. A later Questlog could bring the old behaviour back. So
+`a2qlinux-setup` no longer offers the KDE overlays, but the code stays:
+`--kde-overlays` still sets them up, an existing setup is still refreshed
+(with a note that it can be removed), and `--no-kde-overlays` removes it.
+To check a new Questlog, watch the HUD's X attributes while the game runs
+with widgets showing: `override_redirect` 0 means the old behaviour is
+back. The rest of this section describes the HUD as it was until then.
 
 **Symptom.** On KDE Plasma, with the game full screen, the **Black Market
 Cards** overlay (Questlog's notes drawn on the shop's own cards) and the
@@ -1037,11 +1064,11 @@ matched by the rule nor changed by the script, which only reads which
 window is active. The rule list is appended to, never rewritten, so other
 programs' rules (A2Tools adds three) stay as they were.
 
-`a2qlinux-setup` on Plasma 6 (`XDG_CURRENT_DESKTOP` contains `KDE`,
-`KDE_SESSION_VERSION` at least 6) explains this and asks, with yes as the
-default; without a terminal it only names `--kde-overlays`. Once set up, a
-later run refreshes both pieces without asking. `--kde-overlays` sets up
-without asking, `--no-kde-overlays` removes: the rule's keys and its name in
+Until 3 December 2026, `a2qlinux-setup` on Plasma 6 (`XDG_CURRENT_DESKTOP`
+contains `KDE`, `KDE_SESSION_VERSION` at least 6) explained this and asked,
+with yes as the default. Now it sets up only with `--kde-overlays`; a setup
+that exists is refreshed on each run, with the note `NOT_NEEDED`.
+`--no-kde-overlays` removes: the rule's keys and its name in
 `Order`, the `kwinrc` entry, the script (unloaded by name over D-Bus: a
 reload alone left it running once its files were gone) and its folder, and
 a one-off script sets the HUD's opacity back to 1. KWin is reloaded over
@@ -1069,7 +1096,8 @@ already sit above the game, so KWin composites over it in any case.
 window, which then could not take keyboard focus. A HUD a pixel smaller
 than the screen would stay unmanaged and fix this on every desktop; that is
 Questlog's code, so it is a request to Questlog, not something A2Qlinux can
-do.
+do. Asked for and agreed on 9 November 2026; by 0.1.59 it was no longer
+needed (status above).
 
 ### 6.9 A Questlog that hangs at its start
 
@@ -1475,9 +1503,9 @@ Questlog that does not start (§6.9).
 `version.dll`, and fails when `fake_iconic` also answers yes for the
 program's own window. With the game (14 November 2026, KDE Plasma,
 Wayland, Questlog 0.1.54): the overlays hide on Alt+Tab to a browser and
-come back with the game. Whether the KDE overlays' script (§6.8) is still
-needed for Black Market Cards once Questlog hides the HUD itself is open
-(§11).
+come back with the game. With Questlog 0.1.59 and no KDE overlays (3
+December 2026), Black Market Cards and the HUD also hid on Alt+Tab and came
+back with the game (§6.8).
 
 ### 6.13 Questlog's main window turns black while the game covers it
 
@@ -1561,7 +1589,7 @@ skip the hiding while the main window is topmost or above the game.
 | "Questlog is already running in the game prefix without the capture bridge" | Questlog started outside A2Qlinux | quit it from its own tray icon |
 | Tracker Map overlay blank, and no fights in the meter ("Detecting character…"), after restarting Questlog mid-game | Questlog learns the character (`self`) and its zone only from the login (`Login_RS`) and map-enter (`PrepareEnterMap_NT`) packets; it flags the gap itself once positions or damage arrive for 5 s without a known character. The same on Windows | change zone, or log back in. Replaying earlier traffic from the launcher was rejected: without decoding it, only the whole stream since the connection began could be replayed, and Questlog would count old fights again and upload them again |
 | Questlog's main window black while the game is in front (thumbnails, or over the game); back at once on a click or Alt+Tab | Questlog hides its main window's contents while the game is the foreground window and covers it (§6.13) | none; not a fault |
-| Black Market Cards (and the overlay controls icon) never show over the full-screen game; Alt+E only flashes | KDE keeps the game above Questlog's full-screen HUD (§6.8) | `a2qlinux-setup --kde-overlays` on Plasma 6; elsewhere none |
+| Black Market Cards (and the overlay controls icon) never show over the full-screen game; Alt+E only flashes | Questlog older than 0.1.59, or a later one that brought the old HUD back: the desktop keeps the game above Questlog's full-screen HUD (§6.8) | update Questlog; on Plasma 6, `a2qlinux-setup --kde-overlays`; elsewhere none |
 | `a2qlinux-setup`: "Note: KDE overlays: …" | a tool or KWin refused (§6.8); nothing else is affected | the reason in the note |
 | Questlog's Open Folder: "There is no Windows program configured to open this type of file" | the prefix has no command for opening folders (§6.10) | `a2qlinux-setup --open-folders` |
 | `a2qlinux-setup`: "Note: Open Folder: …" | `questlog_ctl.exe folder-handler` could not run or failed (§6.10); nothing else is affected | the reason in the note |
@@ -1772,7 +1800,8 @@ safe at any time, the game running or not. In order:
    Questlog and whether it carries `QUESTLOG_PROTON_BRIDGE` (one that does
    not was started outside A2Qlinux: it gets no traffic, and the game waits
    for it, §5.1), and the game.
-6. On Plasma 6, whether the KDE overlays are installed (§6.8).
+6. On Plasma 6, whether the KDE overlays are installed (§6.8); either way
+   is `ok`, and when they are, the line says they can be removed.
 7. Whether the prefix has the command for Questlog's Open Folder buttons
    (§6.10): `open_folders.registry_state` reads it from the prefix's
    `system.reg` as text, with the same three answers as
@@ -1969,12 +1998,13 @@ processes was left at the first look, 0.1 s later.
    the game, whose connection stayed on the vanished address (§4.3, step 8);
    Questlog following the game onto the network card once the game has
    reconnected has not been seen yet.
-7. With §6.12, Questlog hides its full-screen HUD (Black Market Cards) by
-   its own logic while a window that is not Wine's is active. Whether the KDE overlays'
-   script (§6.8), which does the same from KWin, is still needed then, and
-   whether §6.12 holds on GNOME (Mutter keeping `_NET_ACTIVE_WINDOW` the
-   same way as KWin), is not checked yet. On GNOME the hiding does not
+7. Whether §6.12 holds on GNOME (Mutter keeping `_NET_ACTIVE_WINDOW` the
+   same way as KWin) is not checked yet. On GNOME the hiding does not
    depend on how Mutter stacks unmanaged windows, only on the property.
+   (Whether the KDE overlays' script is still needed once Questlog hides
+   the HUD itself was settled on 3 December 2026: not with Questlog 0.1.59,
+   §6.8.) Why Wine maps Questlog 0.1.59's full-screen HUD unmanaged, when
+   it mapped earlier versions' managed, is not traced (§6.8).
 
 ## 12. Packaging and releases
 
@@ -2180,13 +2210,12 @@ where a number is expected is refused rather than read as 1/0.
 ## 14. Distributions and desktops
 
 Developed and played on the one setup named at the top of this document.
-Questlog's full-screen overlays (Black Market Cards, Alt+E editing) show
-above the full-screen game only on KDE Plasma 6, with the KDE overlays of
-§6.8, which were tested on Plasma 6.8.2 (Wayland) only: the rule list
-`Order` and the script API were checked on that version, and an earlier
-Plasma 6 that reads another list would leave the rule unapplied, that is,
-the overlays as before. On other desktops they stay behind the game and
-nothing is guaranteed. What depends on the
+Since Questlog 0.1.59, its full-screen overlays (Black Market Cards,
+Alt+E editing) show above the full-screen game without help: checked on
+KDE Plasma 6.8 (Wayland); on GNOME 51.1 only Alt+E editing was reported
+to work (issue #6, Questlog 0.1.58), the cards were not checked there. With older Questlog versions they showed only on KDE
+Plasma 6, with the KDE overlays of §6.8, which were tested on Plasma 6.8.2
+(Wayland) only. What depends on the
 distribution or desktop, how A2Qlinux copes with it, and how that was
 established. Package names per distribution are in `docs/INSTALL.md`; they
 were read from each distribution's package index (Debian, Ubuntu through

@@ -5,6 +5,14 @@ What changed for players, release by release. Technical details are in
 
 ## [Unreleased]
 
+### Changed
+- Black Market Cards and moving overlays with Alt+E now work over the game
+  without any extra step, since Questlog 0.1.59. So `a2qlinux-setup` no
+  longer offers the KDE overlays on KDE Plasma. If you set them up earlier,
+  it says they can go; `a2qlinux-setup --no-kde-overlays` removes them.
+  `a2qlinux-setup --kde-overlays` still sets them up, in case a later
+  Questlog needs them again.
+
 ### Fixed
 - `a2qlinux --diagnose` and `a2qlinux-setup` no longer call a working
   Steam launch option a problem when it is written with `~`, as in

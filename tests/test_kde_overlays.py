@@ -110,52 +110,36 @@ class KdeOverlaysTest(unittest.TestCase):
         k.install(self.logged.append)
         self.assertEqual(self.read()["General"]["Order"], f"old-rule,{k.RULE}")
 
-    def step(self, want, answer="", interactive=True, env=None):
-        asked = []
+    def step(self, want, env=None):
+        return k.setup_step(want, self.logged.append,
+                            env if env is not None else {"XDG_CURRENT_DESKTOP": "KDE",
+                                                         "KDE_SESSION_VERSION": "6"})
 
-        def ask(prompt):
-            asked.append(prompt)
-            return answer
-        problem = k.setup_step(want, ask, interactive, self.logged.append,
-                               env if env is not None else {"XDG_CURRENT_DESKTOP": "KDE",
-                                                            "KDE_SESSION_VERSION": "6"})
-        return problem, asked
-
-    def test_asks_with_yes_as_the_default(self):
-        problem, asked = self.step(None, answer="")
-        self.assertIsNone(problem)
-        self.assertEqual(len(asked), 1)
-        self.assertIn("[Y/n]", asked[0])
-        self.assertTrue(k.installed())
-        self.assertTrue(any("Black Market Cards" in line for line in self.logged))   # explained first
-
-    def test_no_means_nothing_is_written(self):
-        problem, _ = self.step(None, answer="n")
-        self.assertIsNone(problem)
+    def test_without_an_option_nothing_is_offered_or_written(self):
+        # Not needed since Questlog 0.1.59 (§6.8): no question, nothing written.
+        self.assertIsNone(self.step(None))
+        self.assertFalse(k.installed())
         self.assertFalse(self.rules.exists())
         self.assertFalse(k.script_dir().exists())
 
-    def test_without_a_terminal_nothing_is_written_and_the_command_is_named(self):
-        problem, asked = self.step(None, interactive=False)
-        self.assertEqual(asked, [])
-        self.assertFalse(k.installed())
-        self.assertTrue(any("--kde-overlays" in line for line in self.logged))
+    def test_kde_overlays_option_still_sets_them_up(self):
+        self.assertIsNone(self.step(True))
+        self.assertTrue(k.installed())
+        self.assertNotIn(k.NOT_NEEDED, self.logged)
 
     def test_other_desktops_get_nothing(self):
-        problem, asked = self.step(None, env={"XDG_CURRENT_DESKTOP": "GNOME"})
-        self.assertIsNone(problem)
-        self.assertEqual(asked, [])
+        self.assertIsNone(self.step(None, env={"XDG_CURRENT_DESKTOP": "GNOME"}))
         self.assertFalse(self.rules.exists())
-        problem, _ = self.step(True, env={"XDG_CURRENT_DESKTOP": "KDE", "KDE_SESSION_VERSION": "5"})
+        problem = self.step(True, env={"XDG_CURRENT_DESKTOP": "KDE", "KDE_SESSION_VERSION": "5"})
         self.assertIn("Plasma 6 only", problem)
         self.assertFalse(self.rules.exists())
 
-    def test_set_up_once_it_is_refreshed_without_asking(self):
+    def test_set_up_once_it_is_refreshed_and_said_to_be_removable(self):
         self.step(True)
         (k.script_dir() / "contents" / "code" / "main.js").write_text("old version")
-        problem, asked = self.step(None)
-        self.assertEqual(asked, [])
+        self.assertIsNone(self.step(None))
         self.assertIn("steam_app_3393110", (k.script_dir() / "contents" / "code" / "main.js").read_text())
+        self.assertIn(k.NOT_NEEDED, self.logged)
 
     def test_no_kde_overlays_removes(self):
         self.step(True)
@@ -164,9 +148,9 @@ class KdeOverlaysTest(unittest.TestCase):
 
     def test_a_failing_tool_is_a_note_and_nothing_else_breaks(self):
         (Path(self.tmp.name) / "bin" / "kwriteconfig6").write_text("#!/bin/sh\necho 'cannot write' >&2\nexit 1\n")
-        problem, _ = self.step(True)
+        problem = self.step(True)
         self.assertIn("cannot write", problem)
-        self.assertIn("stay behind the game", problem)
+        self.assertIn("nothing else is affected", problem)
 
 
 @unittest.skipUnless(shutil.which("kwriteconfig6") and shutil.which("kreadconfig6"), "needs KDE's config tools")

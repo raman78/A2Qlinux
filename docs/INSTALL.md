@@ -186,7 +186,7 @@ What the setup does, in order:
 | installs Questlog in its folder (`~/Games/Questlog`, or the one given with `--questlog-dir`) if it is not there yet (about 130 MB) | `Downloading Questlog …`, then `Installed Questlog …` |
 | takes Questlog's icon from it and colours the white Q red, so that A2Qlinux's icon is told apart from Questlog's own (A2Qlinux does not ship Questlog's logo) | `Icon: …` |
 | creates the "A2Qlinux" entry in your applications menu (searching the menu for "Questlog" finds it too) | `Menu entry: …` |
-| on KDE Plasma 6 only: explains the KDE overlays, which let Questlog's Black Market Cards show above the game, and asks whether to set them up (Enter means yes) | the explanation, `Set this up now? [Y/n]`, then `KDE: window rule … are in place.` |
+| on KDE Plasma 6 only, if you set up the KDE overlays earlier: refreshes them and says they are no longer needed since Questlog 0.1.59 | `KDE overlays: set up, but no longer needed …` |
 | explains the fix for Questlog's **Open Folder** buttons, which otherwise show a Wine error, and asks whether to set it up (Enter means yes); it adds one entry to the game's Proton environment, and the folder then opens in your file manager | the explanation, `Set this up now? [Y/n]`, then `Open Folder: set: folders now open through winebrowser.exe …` |
 | checks Steam's launch option for AION 2, used in the optional last section: says when it is set, otherwise prints the line to paste | `Steam launch option: set (…)`, or `Steam > AION 2 > …` and the line |
 

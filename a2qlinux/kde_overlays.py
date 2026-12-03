@@ -21,6 +21,12 @@ removed by `a2qlinux-setup --no-kde-overlays`:
 
 Anything that fails here leaves the overlays as they were; nothing else of
 A2Qlinux depends on it.
+
+Not needed since Questlog 0.1.59 (checked 3 December 2026): Wine now keeps
+that window out of the window manager's hands too, and Black Market Cards
+come in a window of their own. a2qlinux-setup no longer offers this; it
+stays available with --kde-overlays in case a Questlog update brings the
+old behaviour back.
 """
 
 import json
@@ -90,16 +96,9 @@ METADATA = {
     "KPackageStructure": "KWin/Script",
 }
 
-EXPLANATION = """\
-KDE Plasma: Questlog draws some of its overlays - Black Market Cards on the
-shop's cards, the overlay controls icon, and every overlay while you move
-them with Alt+E - in one window that covers the whole screen, and KDE keeps
-the full-screen game above that window, so you do not see them. A2Qlinux can
-add a KDE window rule and a small KDE script for that one window: it is then
-shown above AION 2 while the game is active, and hidden when you switch to
-another program. Nothing else in KDE changes; `a2qlinux-setup
---no-kde-overlays` removes both. Tested on KDE Plasma 6.8.2; on other
-versions it may not work, and then the overlays stay as before."""
+NOT_NEEDED = ("KDE overlays: set up, but no longer needed - since Questlog 0.1.59 its full-screen "
+              "overlay window shows above the game without them; a2qlinux-setup --no-kde-overlays "
+              "removes them")
 
 
 def script_dir():
@@ -213,9 +212,12 @@ def remove(log=print):
     log(f"KDE: removed the window rule '{RULE}' and the script {SCRIPT}.")
 
 
-def setup_step(want, ask, interactive, log=print, env=os.environ):
+def setup_step(want, log=print, env=os.environ):
     """a2qlinux-setup's step. want: True (--kde-overlays), False (--no-kde-overlays) or None.
 
+    Since Questlog 0.1.59 the overlays are not needed (§6.8), so without an
+    option nothing is offered or written; an existing setup is refreshed, as
+    the player chose it, with a note that it can go.
     Returns a problem to list, or None.
     """
     try:
@@ -227,24 +229,15 @@ def setup_step(want, ask, interactive, log=print, env=os.environ):
             return None
         if not plasma6(env):
             return "--kde-overlays works on KDE Plasma 6 only" if want else None
+        if want is None and not installed():
+            return None
         missing = missing_tools()
         if missing:
             return (f"KDE overlays need {', '.join(missing)}, which are part of KDE Plasma and dbus; "
-                    "without them Questlog's full-screen overlays stay behind the game")
-        if installed():
-            install(log)            # refresh to this version's rule and script
-            return None
-        if not want:
-            if not interactive:
-                log("KDE overlays are not set up; to show Black Market Cards above the game, run "
-                    "a2qlinux-setup --kde-overlays")
-                return None
-            log("\n" + EXPLANATION)
-            answer = ask("Set this up now? [Y/n] ").strip().lower()
-            if answer not in ("", "y", "yes", "t", "tak"):
-                log("Not set up; run a2qlinux-setup --kde-overlays to do it later.")
-                return None
-        install(log)
+                    "without them they cannot be set up")
+        install(log)                # set up, or refresh to this version's rule and script
+        if want is None:
+            log(NOT_NEEDED)
         return None
     except (OSError, RuntimeError) as error:
-        return f"KDE overlays: {error}; Questlog's full-screen overlays stay behind the game"
+        return f"KDE overlays: {error}; nothing else is affected"

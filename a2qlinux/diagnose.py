@@ -495,10 +495,9 @@ def check_kde(results):
     if not kde_overlays.plasma6():
         return
     if kde_overlays.installed():
-        results.append((OK, "KDE overlays: set up"))
+        results.append((OK, kde_overlays.NOT_NEEDED))
     else:
-        results.append((NOTE, "KDE overlays: not set up; Black Market Cards stays hidden behind the game "
-                              "(a2qlinux-setup --kde-overlays)"))
+        results.append((OK, "KDE overlays: not set up (not needed since Questlog 0.1.59)"))
 
 
 def check_open_folders(results, appid, prefix=None):

@@ -25,11 +25,11 @@ What it does, in order:
      icon is Questlog's and is not shipped here.
   7. Writes the menu entry "A2Qlinux" (and, with --desktop-shortcut,
      the same on the desktop), running the `a2qlinux` command.
-  8. On KDE Plasma 6, offers the KDE overlays (a2qlinux.kde_overlays): a
-     window rule and a script that show Questlog's full-screen overlay layer
-     (Black Market Cards) above the game. It explains them and asks, with
-     yes as the default; --kde-overlays sets them up without asking,
-     --no-kde-overlays removes them. Once set up, a later run refreshes them.
+  8. On KDE Plasma 6, the KDE overlays (a2qlinux.kde_overlays): a window
+     rule and a script that show Questlog's full-screen overlay layer above
+     the game. Not needed since Questlog 0.1.59, so not offered any more;
+     --kde-overlays still sets them up, --no-kde-overlays removes them. Once
+     set up, a later run refreshes them and says they can be removed.
   9. Offers the folder handler for Questlog's Open Folder buttons
      (a2qlinux.open_folders): one registry entry in the game's prefix that
      opens folders in the desktop's file manager, where Wine has none. It
@@ -457,8 +457,8 @@ def main():
     parser.add_argument("--desktop-shortcut", action="store_true", help="also put the entry on the desktop")
     kde = parser.add_mutually_exclusive_group()
     kde.add_argument("--kde-overlays", dest="kde_overlays", action="store_const", const=True, default=None,
-                     help="KDE Plasma 6: show Questlog's full-screen overlays (Black Market Cards) above the "
-                          "game, without asking")
+                     help="KDE Plasma 6: show Questlog's full-screen overlay window above the game (not needed "
+                          "since Questlog 0.1.59)")
     kde.add_argument("--no-kde-overlays", dest="kde_overlays", action="store_const", const=False,
                      help="remove what --kde-overlays set up")
     folders = parser.add_mutually_exclusive_group()
@@ -544,7 +544,7 @@ def main():
         print(f"Desktop shortcut: {shortcut}")
 
     # A note, not a problem: everything else works without the KDE overlays.
-    kde_problem = kde_overlays.setup_step(args.kde_overlays, input, sys.stdin.isatty())
+    kde_problem = kde_overlays.setup_step(args.kde_overlays)
     if kde_problem:
         print(f"Note: {kde_problem}.", file=sys.stderr)
     # A note too: only the Open Folder buttons depend on it.
