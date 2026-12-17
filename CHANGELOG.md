@@ -3,7 +3,7 @@
 What changed for players, release by release. Technical details are in
 `docs/ARCHITECTURE.md`.
 
-## [Unreleased]
+## [0.9.0] — 2026-12-17
 
 ### Fixed
 - Questlog starts again after Steam's update of 17 December 2026. Steam
@@ -11,20 +11,20 @@ What changed for players, release by release. Technical details are in
   game's Proton, and protontricks stopped right away, so Questlog closed
   half a second after every start. A2Qlinux now tells protontricks itself
   which Proton runs AION 2: the one Steam is starting the game with, or the
-  one that ran it last. Whichever Proton you use, Questlog runs on the same
-  one as the game. The status window shows which, in a line starting with
-  "Proton for Questlog".
+  one that ran it last. Questlog runs on the same Proton as the game,
+  whichever one that is. The status window shows which, in a line starting
+  with "Proton for Questlog".
 - `a2qlinux --diagnose` and `a2qlinux-setup` no longer call a working
   Steam launch option a problem when it is written with `~`, as in
   `~/.local/bin/a2qlinux-steam %command%`. Steam understands `~` there, so
   the game and Questlog always started fine; only the check got it wrong
-  and told you to change it.
+  and asked for a change.
 
 ### Changed
 - Black Market Cards and moving overlays with Alt+E now work over the game
   without any extra step, since Questlog 0.1.59. So `a2qlinux-setup` no
-  longer offers the KDE overlays on KDE Plasma. If you set them up earlier,
-  it says they can go; `a2qlinux-setup --no-kde-overlays` removes them.
+  longer offers the KDE overlays on KDE Plasma. Where they were set up
+  earlier, it says they can go; `a2qlinux-setup --no-kde-overlays` removes them.
   `a2qlinux-setup --kde-overlays` still sets them up, in case a later
   Questlog needs them again.
 
