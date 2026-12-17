@@ -171,18 +171,10 @@ class InstallCommandsTest(unittest.TestCase):
         self.assertEqual(s.install_commands(wanted, self.info("tumbleweed")),
                          ["sudo zypper install wireshark 7zip libnotify-tools"])
 
-    def test_protontricks_where_each_debian_family_member_has_it(self):
-        self.assertEqual(s.install_commands(["protontricks"], self.info("ubuntu")),
-                         ["sudo add-apt-repository multiverse && sudo apt install protontricks"])
-        self.assertEqual(s.install_commands(["protontricks"], self.info("debian12")),
-                         ["sudo apt install protontricks"])
-        self.assertEqual(s.install_commands(["protontricks", "xdotool"], self.info("debian13")),
-                         ["sudo apt install xdotool", "pipx install protontricks"])
-        self.assertEqual(s.install_commands(["protontricks"], self.info("debian13")),
-                         ["pipx install protontricks"])
-
-    def test_multiverse_only_when_protontricks_is_needed(self):
-        self.assertEqual(s.install_commands(["xdotool"], self.info("ubuntu")), ["sudo apt install xdotool"])
+    def test_the_debian_family_shares_one_command(self):
+        for name in ("ubuntu", "debian12", "debian13"):
+            self.assertEqual(s.install_commands(["xdotool", "7zip"], self.info(name)),
+                             ["sudo apt install xdotool p7zip-full"])
 
     def test_unknown_distribution_gets_arch_names_and_the_guide(self):
         [line] = s.install_commands(["wireshark", "xdotool"], self.info("unknown"))

@@ -1,6 +1,6 @@
 /* questlog_ctl.exe - act on a running Questlog from inside its Wine session.
  *
- * The launcher (a2qlinux/launcher.py) runs this with protontricks-launch in the game prefix:
+ * The launcher (a2qlinux/launcher.py) runs this in the game prefix, on the game's Proton (a2qlinux/proton.py):
  *   questlog_ctl.exe hide-tray     hide Questlog's own tray icon (only that one)
  *   questlog_ctl.exe show-tray     show it again (when our icon is gone)
  *   questlog_ctl.exe close-window  close Questlog's main window (what follows is Questlog's closeAction setting)

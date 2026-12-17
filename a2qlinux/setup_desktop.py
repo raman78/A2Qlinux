@@ -68,7 +68,6 @@ MENU_ENTRY = Path.home() / ".local" / "share" / "applications" / f"{ENTRY_ID}.de
 NEEDED = {
     "dumpcap": "wireshark",
     "7z": "7zip",
-    "protontricks-launch": "protontricks",
     "notify-send": "notify",
     "xdotool": "xdotool",
 }
@@ -78,14 +77,14 @@ CAPTURE_CHECK_WAIT = 15  # s for the one-second capture check
 
 # Package names per distribution family, as in docs/INSTALL.md ("Installing the packages").
 PACKAGES = {
-    "arch": {"wireshark": "wireshark-cli", "7zip": "7zip", "protontricks": "protontricks",
-             "notify": "libnotify", "xdotool": "xdotool", "xcb-cursor": "xcb-util-cursor", "terminal": "xterm"},
-    "debian": {"wireshark": "wireshark-common", "7zip": "p7zip-full", "protontricks": "protontricks",
-               "notify": "libnotify-bin", "xdotool": "xdotool", "xcb-cursor": "libxcb-cursor0", "terminal": "xterm"},
-    "fedora": {"wireshark": "wireshark-cli", "7zip": "7zip", "protontricks": "protontricks",
-               "notify": "libnotify", "xdotool": "xdotool", "xcb-cursor": "xcb-util-cursor", "terminal": "xterm"},
-    "suse": {"wireshark": "wireshark", "7zip": "7zip", "protontricks": "protontricks",
-             "notify": "libnotify-tools", "xdotool": "xdotool", "xcb-cursor": "libxcb-cursor0", "terminal": "xterm"},
+    "arch": {"wireshark": "wireshark-cli", "7zip": "7zip", "notify": "libnotify", "xdotool": "xdotool",
+             "xcb-cursor": "xcb-util-cursor", "terminal": "xterm"},
+    "debian": {"wireshark": "wireshark-common", "7zip": "p7zip-full", "notify": "libnotify-bin", "xdotool": "xdotool",
+               "xcb-cursor": "libxcb-cursor0", "terminal": "xterm"},
+    "fedora": {"wireshark": "wireshark-cli", "7zip": "7zip", "notify": "libnotify", "xdotool": "xdotool",
+               "xcb-cursor": "xcb-util-cursor", "terminal": "xterm"},
+    "suse": {"wireshark": "wireshark", "7zip": "7zip", "notify": "libnotify-tools", "xdotool": "xdotool",
+             "xcb-cursor": "libxcb-cursor0", "terminal": "xterm"},
 }
 PACKAGES["ubuntu"] = PACKAGES["debian"]
 INSTALLER = {"arch": "sudo pacman -S --needed", "debian": "sudo apt install", "ubuntu": "sudo apt install",
@@ -110,7 +109,7 @@ def distro_family(info):
     """'arch', 'ubuntu', 'debian', 'fedora', 'suse' or None, from ID and ID_LIKE.
 
     Ubuntu comes before Debian, since Ubuntu and its derivatives (Mint, Pop!_OS)
-    name both and differ in where protontricks comes from.
+    name both.
     """
     ids = {info.get("ID", "")} | set(info.get("ID_LIKE", "").split())
     for family, names in (("arch", {"arch"}), ("ubuntu", {"ubuntu"}), ("debian", {"debian"}),
@@ -132,16 +131,7 @@ def install_commands(wanted, info):
     if family is None:
         names = " ".join(PACKAGES["arch"][name] for name in wanted)
         return [f"(package names as on Arch; docs/INSTALL.md lists other distributions) {names}"]
-    wanted = list(wanted)
-    commands = []
-    if "protontricks" in wanted and family == "debian" and info.get("VERSION_ID") != "12":
-        wanted.remove("protontricks")      # Debian 13 and later have no protontricks package
-        commands.append("pipx install protontricks")
-    packages = " ".join(PACKAGES[family][name] for name in wanted)
-    if packages:
-        prefix = "sudo add-apt-repository multiverse && " if family == "ubuntu" and "protontricks" in wanted else ""
-        commands.insert(0, f"{prefix}{INSTALLER[family]} {packages}")
-    return commands
+    return [f"{INSTALLER[family]} " + " ".join(PACKAGES[family][name] for name in wanted)]
 
 
 def installed(program):
@@ -547,14 +537,7 @@ def main():
     kde_problem = kde_overlays.setup_step(args.kde_overlays)
     if kde_problem:
         print(f"Note: {kde_problem}.", file=sys.stderr)
-    # A note too: only the Open Folder buttons depend on it. It runs through protontricks, which is told
-    # the game's Proton first (a2qlinux.proton); without a prefix the step itself says what to do.
-    from .launcher import APPID, game_prefix
-    from . import proton
-    try:
-        proton.use_for_protontricks(game_prefix(APPID))
-    except RuntimeError:
-        pass
+    # A note too: only the Open Folder buttons depend on it.
     folders_problem = open_folders.setup_step(args.open_folders, input, sys.stdin.isatty())
     if folders_problem:
         print(f"Note: {folders_problem}.", file=sys.stderr)

@@ -29,7 +29,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import shlex
 import signal
 import socket
 import stat
@@ -713,11 +712,14 @@ class QuitControl:
         self.due_at = None
 
 
-def run_ctl(protontricks, command, log_path):
-    """Run questlog_ctl.exe <command> in the game prefix; log what it reports. Returns its exit code."""
+def run_ctl(wine, command, log_path):
+    """Run questlog_ctl.exe <command> in the game prefix (a2qlinux.proton.Wine); log what it reports.
+
+    Returns its exit code.
+    """
     with log_path.open("ab") as wine_log:
         try:
-            done = subprocess.run([protontricks, "--appid", str(APPID), str(CTL), command],
+            done = subprocess.run(wine.command(CTL, command), env=wine.environment(share=[CTL.parent]),
                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=wine_log,
                                   timeout=120, start_new_session=True)
         except subprocess.TimeoutExpired:
@@ -732,15 +734,15 @@ def run_ctl(protontricks, command, log_path):
     return done.returncode
 
 
-def run_ctl_async(protontricks, command, log_path):
-    threading.Thread(target=run_ctl, args=(protontricks, command, log_path), daemon=True).start()
+def run_ctl_async(wine, command, log_path):
+    threading.Thread(target=run_ctl, args=(wine, command, log_path), daemon=True).start()
 
 
-def hide_questlog_tray_icon(protontricks, log_path, timeout=60):
+def hide_questlog_tray_icon(wine, log_path, timeout=60):
     """Hide Questlog's own tray icon once Questlog runs (in a thread).
 
     Not at the same moment as Questlog's launch: with no Wine session running
-    yet, two protontricks-launch calls starting together can bring up two
+    yet, two launches starting together can bring up two
     separate sessions in the prefix, and questlog_ctl.exe would then look for
     the icon in one where Questlog does not run.
     """
@@ -752,7 +754,7 @@ def hide_questlog_tray_icon(protontricks, log_path, timeout=60):
                 return
             time.sleep(0.5)
         time.sleep(2)
-        run_ctl(protontricks, "hide-tray", log_path)
+        run_ctl(wine, "hide-tray", log_path)
     threading.Thread(target=hide, daemon=True).start()
 
 
@@ -1130,7 +1132,7 @@ def running_questlog_state(pids):
     return "orphaned" if fed else "outside"
 
 
-def end_orphaned_questlog(protontricks, log_path, wait=SAVE_WAIT):
+def end_orphaned_questlog(wine, log_path, wait=SAVE_WAIT):
     """End a Questlog whose launcher has gone, so that this launcher can start it with its own bridge.
 
     Its tray icon was hidden by that launcher and ours went with it, so the
@@ -1146,7 +1148,7 @@ def end_orphaned_questlog(protontricks, log_path, wait=SAVE_WAIT):
     log("Questlog is still running from an A2Qlinux that has ended (its status window was closed?), so it "
         f"gets no game traffic. Closing it in {wait:.0f} s, once it has saved, and starting it again.")
     time.sleep(wait)
-    if run_ctl(protontricks, "end-session", log_path) != 0:
+    if run_ctl(wine, "end-session", log_path) != 0:
         log(f"Questlog did not take the session end; its processes are stopped within {QUESTLOG_QUIT_WAIT} s.")
     wait_for_questlog_exit(f"it had {wait:.0f} s to save")
     exit_file = Path(log_path).with_name("questlog.exit")
@@ -1158,7 +1160,7 @@ def end_orphaned_questlog(protontricks, log_path, wait=SAVE_WAIT):
                            "End its Questlog.exe processes (System Monitor), then start A2Qlinux again.")
 
 
-def move_to_fresh_session(prefix, protontricks, log_path):
+def move_to_fresh_session(prefix, wine, log_path):
     """End Questlog and wait until the game's Wine session is gone. Returns True if it went.
 
     Proton's steam.exe, which started the game, waits until no ordinary
@@ -1167,7 +1169,7 @@ def move_to_fresh_session(prefix, protontricks, log_path):
     Questlog lets the session close and Steam see the game end; the caller
     then starts Questlog again in a session of its own.
     """
-    run_ctl(protontricks, "end-session", log_path)
+    run_ctl(wine, "end-session", log_path)
     wait_for_questlog_exit(f"it had {SAVE_WAIT:.0f} s since the last game data to save")
     return release_steam_after_questlog(prefix, "Questlog starts again anyway.")
 
@@ -1195,7 +1197,7 @@ def release_steam_after_questlog(prefix, then=""):
     return False
 
 
-def close_questlog(prefix, protontricks, log_path):
+def close_questlog(prefix, wine, log_path):
     """Close Questlog after the game has gone, the way Windows does at log-off.
 
     Closing its window only hides Questlog to the tray. A session end
@@ -1207,7 +1209,7 @@ def close_questlog(prefix, protontricks, log_path):
     """
     wineboot = prefix / "drive_c" / "windows" / "system32" / "wineboot.exe"
     with log_path.open("ab") as out:
-        ender = subprocess.Popen([protontricks, "--appid", str(APPID), str(wineboot), "-e"],
+        ender = subprocess.Popen(wine.command(wineboot, "-e"), env=wine.environment(),
                                  stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                  start_new_session=True)
     try:
@@ -1227,15 +1229,15 @@ def close_questlog(prefix, protontricks, log_path):
 class QuestlogLaunch:
     """Questlog started so that its launch outlives it while the Wine session is in use (§5.1).
 
-    protontricks ends the Steam Runtime container of a call once the call's
-    command returns, and everything started in it with it. Questlog's launch
-    usually brings up the prefix's Wine session - wineserver, services,
-    explorer.exe - inside that container, and the game joins it; a call that
-    ended with Questlog took the game's session along and froze the game. So
-    the call runs `wine Questlog.exe …; echo $? > exit_file; wineserver -w`:
-    the shell records Questlog's own exit code, then waits until the session
-    has ended. poll(), wait() and returncode follow Questlog itself - the
-    exit file - or the call, if that ends first (protontricks failed).
+    Questlog's launch usually brings up the prefix's Wine session -
+    wineserver, services, explorer.exe - inside its Steam Runtime container,
+    and the game joins it; a launch that ended with Questlog would take the
+    game's session along and freeze the game. The container waits until
+    everything started in it has ended, so the launch lasts as long as the
+    session. A shell in the container writes Questlog's own exit code to
+    exit_file as soon as Questlog ends (a2qlinux.proton.Wine.command).
+    poll(), wait() and returncode follow Questlog itself - the exit file - or
+    the launch, if that ends first (Proton or the runtime failed).
     """
 
     def __init__(self, process, exit_file):
@@ -1380,23 +1382,24 @@ def end_hung_questlog():
     log(f"{len(left)} of Questlog's processes were still there {HUNG_END_WAIT} s after SIGTERM; killed them.")
 
 
-def launch_questlog(executable, server, protontricks, log_path, hidden=False, hold_session=True):
+def launch_questlog(executable, server, wine, log_path, hidden=False, hold_session=True):
     """Start Questlog in the game prefix; a QuestlogLaunch (hold_session) or the bare launch.
 
     hold_session=False is for a second start that only hands a request over
     to the running Questlog and ends at once (show_questlog_window): it must
     not wait for the session.
     """
-    env = os.environ.copy()
-    env["QUESTLOG_PROTON_BRIDGE"] = server.environment_value()
     # Wine ships a builtin wpcap.dll and loads it instead of ours even when
     # Questlog names our file by full path; "n" makes it take the native file.
     # version=n,b: our version.dll beside Questlog.exe instead of Wine's (§6.12); only when it is ours.
-    overrides = [o for o in env.get("WINEDLLOVERRIDES", "").split(";")
-                 if o and not o.startswith(("wpcap=", "version="))]
     focus = ["version=n,b"] if focus_dll_ours(executable.parent) else []
-    env["WINEDLLOVERRIDES"] = ";".join(overrides + ["wpcap=n"] + focus)
+    env = wine.environment(overrides=["wpcap=n"] + focus, share=[executable.parent])
+    env["QUESTLOG_PROTON_BRIDGE"] = server.environment_value()
     env["PWD"] = str(executable.parent)
+    # Proton turns all of Wine's messages off unless WINEDEBUG is set. Wine's errors stay in questlog.log
+    # for problem reports; its fixme lines (DwmGetWindowAttribute, ten a second from Questlog's check of
+    # the foreground window) do not.
+    env.setdefault("WINEDEBUG", "fixme-all")
     # Inside Steam's container (pressure-vessel) Chromium cannot set up its
     # Windows sandbox: the GPU process fails with error 39 and the renderers
     # never start, so Questlog quits or shows no pages. Wine does not enforce
@@ -1406,20 +1409,13 @@ def launch_questlog(executable, server, protontricks, log_path, hidden=False, ho
     output = dict(cwd=str(executable.parent), env=env, start_new_session=True,
                   stdin=subprocess.DEVNULL, stdout=log_path.open("ab"), stderr=subprocess.STDOUT)
     if not hold_session:
-        return subprocess.Popen([protontricks, "--appid", str(APPID), str(executable), "--no-sandbox", *extra],
-                                **output)
+        return subprocess.Popen(wine.command(executable, "--no-sandbox", *extra), **output)
     exit_file = log_path.with_name("questlog.exit")
     exit_file.unlink(missing_ok=True)
-    command = " ".join(["wine", shlex.quote(str(executable)), "--no-sandbox", *extra]) \
-        + f"; echo $? > {shlex.quote(str(exit_file))}; wineserver -w"
-    beside = Path(protontricks).with_name("protontricks")
-    tool = str(beside) if beside.is_file() else (shutil.which("protontricks") or "protontricks")
-    # No background wineserver: its keepalive program stays in the session until
-    # the call ends, and `wineserver -w` would wait for it for ever.
-    call = [tool, "--no-background-wineserver", "-c", command, str(APPID)]
+    call = wine.command(executable, "--no-sandbox", *extra, exit_file=exit_file)
     # A scope of its own: whatever ends the launcher - a quit, or the
     # systemd-run service the Steam launch option starts it in - must not take
-    # the session along. The call stays this process's child either way.
+    # the session along. The launch stays this process's child either way.
     if shutil.which("systemd-run"):
         call = ["systemd-run", "--user", "--scope", "--quiet", "--collect",
                 f"--unit=questlog-{os.getpid()}-{time.monotonic_ns()}", *call]
@@ -1463,9 +1459,6 @@ def main():
     executable = args.exe.expanduser().resolve()
     if not executable.is_file():
         parser.error(f"{executable} not found; install Questlog there or pass --exe.")
-    protontricks = shutil.which("protontricks-launch")
-    if not protontricks:
-        parser.error("protontricks-launch not found; install the native protontricks package.")
     requests = Requests()
     # Before the PID is published in the lock file: the default action of both would end this launcher.
     signal.signal(signal.SIGUSR1, lambda *_: requests.put("open"))
@@ -1475,16 +1468,14 @@ def main():
         session_lock(state_dir)
         # Only the launcher holding the lock writes the file; earlier lines are kept until now.
         LOG_FILE.open(state_dir / "launcher.log")
-        # Before the first protontricks call: name the game's Proton for it (a2qlinux.proton, §5.3).
-        try:
-            proton_prefix = game_prefix(APPID)
-        except RuntimeError:
-            proton_prefix = None            # said again, with what to do, where the prefix is needed below
-        proton.use_for_protontricks(proton_prefix, running_game_proton(APPID) or args.game_proton, log)
+        # Windows programs run on the game's Proton (a2qlinux.proton, §5.3): it is chosen here, before the
+        # first of them, and again before every Questlog start.
+        wine = proton.Wine(game_prefix(APPID), steam_roots(), log)
+        wine.choose(running_game_proton(APPID) or args.game_proton)
         dumpcap = system_dumpcap()
         running = running_questlog_state(game_processes(APPID, ["questlog.exe"])["questlog.exe"])
         if running == "orphaned":
-            end_orphaned_questlog(protontricks, state_dir / "questlog.log")
+            end_orphaned_questlog(wine, state_dir / "questlog.log")
         elif running == "outside":
             raise RuntimeError("Questlog is already running in the game prefix without the capture bridge. "
                                "Quit it (tray icon > Quit) and run this again.")
@@ -1521,16 +1512,16 @@ def main():
                 install_focus_dll(executable.parent)
                 # The game's Proton as it is now: a game started meanwhile, without the launch option, may
                 # run on another one than at this launcher's start (a2qlinux.proton, §5.3).
-                proton.use_for_protontricks(prefix, running_game_proton(APPID) or args.game_proton, log)
+                wine.choose(running_game_proton(APPID) or args.game_proton)
                 log(f"Starting Questlog {questlog_update.installed_version(executable.parent) or '(version unknown)'}.")
-                started = launch_questlog(executable, server, protontricks, log_path, hidden=hidden)
+                started = launch_questlog(executable, server, wine, log_path, hidden=hidden)
                 start_watch.started(hidden)
                 tray.start()
-                hide_questlog_tray_icon(protontricks, log_path)
+                hide_questlog_tray_icon(wine, log_path)
                 return started
 
             def start_again():
-                return launch_questlog(executable, server, protontricks, log_path, hold_session=False)
+                return launch_questlog(executable, server, wine, log_path, hold_session=False)
 
             questlog = start_questlog()
             if auto_update:
@@ -1585,7 +1576,7 @@ def main():
                 for request in requests.take():
                     if request == "tray-died":
                         log("Showing Questlog's own tray icon again, so it can still be quit.")
-                        run_ctl_async(protontricks, "show-tray", log_path)
+                        run_ctl_async(wine, "show-tray", log_path)
                         continue
                     was_quitting = quit_control.quitting
                     for action in quit_control.handle(request, time.monotonic(), status.get("last_packet")):
@@ -1594,7 +1585,7 @@ def main():
                         elif action == "tray-on":
                             tray.start()
                         elif action == "close-window":
-                            run_ctl_async(protontricks, "close-window", log_path)
+                            run_ctl_async(wine, "close-window", log_path)
                         elif action == "show-window":
                             show_questlog_window(start_again)
                     if request == "quit" and not was_quitting:
@@ -1613,7 +1604,7 @@ def main():
                         log("The game is being started from Steam; Questlog keeps running.")
                 if quit_control.due(time.monotonic()):
                     log("Ending Questlog's session now.")
-                    run_ctl(protontricks, "end-session", log_path)
+                    run_ctl(wine, "end-session", log_path)
                     wait_for_questlog_exit(f"it had {SAVE_WAIT:.0f} s since the last game data to save")
                     release_steam_after_questlog(prefix)
                     try:
@@ -1633,7 +1624,7 @@ def main():
                         "Wine prefix; closing Questlog now - it reopens once the game runs.")
                     tray.stop()
                     quit_control.reset()
-                    close_questlog(prefix, protontricks, log_path)
+                    close_questlog(prefix, wine, log_path)
                     try:
                         questlog.wait(timeout=30)
                     except subprocess.TimeoutExpired:
@@ -1669,7 +1660,7 @@ def main():
                     if not closing and time.monotonic() - game_gone_since >= GAME_EXIT_GRACE:
                         closing = True
                         tray.stop()
-                        close_questlog(prefix, protontricks, log_path)
+                        close_questlog(prefix, wine, log_path)
                         release_steam_after_questlog(prefix)
                 elif not quit_control.quitting:
                     steam_pids = game_processes(APPID, ["steam.exe"])["steam.exe"]
@@ -1694,7 +1685,7 @@ def main():
                         shown = find_questlog_window() is not None
                         log("Moving Questlog out of the game's Wine session; back in a few seconds"
                             + (" with its window open." if shown else ", in the tray."))
-                        move_to_fresh_session(prefix, protontricks, log_path)
+                        move_to_fresh_session(prefix, wine, log_path)
                         try:
                             questlog.wait(timeout=30)
                         except subprocess.TimeoutExpired:
@@ -1715,7 +1706,7 @@ def main():
                 tray.stop()
                 # Ending while Questlog runs on (Ctrl+C, an error): give it its own tray icon back.
                 if game_processes(APPID, ["questlog.exe"])["questlog.exe"]:
-                    run_ctl(protontricks, "show-tray", log_path)
+                    run_ctl(wine, "show-tray", log_path)
             captures.stop()
             server.stop()
             focus_follower.stop()

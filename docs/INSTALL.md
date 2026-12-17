@@ -71,12 +71,10 @@ your distribution:
 
 | Distribution | Command |
 |---|---|
-| Arch, CachyOS | `sudo pacman -S --needed wireshark-cli protontricks python-pipx 7zip xdotool libnotify xcb-util-cursor` |
-| Ubuntu | `sudo add-apt-repository multiverse && sudo apt install wireshark-common protontricks pipx p7zip-full xdotool libnotify-bin libxcb-cursor0` |
-| Debian 12 | `sudo apt install wireshark-common protontricks pipx p7zip-full xdotool libnotify-bin libxcb-cursor0` |
-| Debian 13 | `sudo apt install wireshark-common pipx p7zip-full xdotool libnotify-bin libxcb-cursor0 && pipx install protontricks` |
-| Fedora | `sudo dnf install wireshark-cli protontricks pipx 7zip xdotool libnotify xcb-util-cursor` |
-| openSUSE Tumbleweed | `sudo zypper install wireshark protontricks python313-pipx 7zip xdotool libnotify-tools libxcb-cursor0` |
+| Arch, CachyOS | `sudo pacman -S --needed wireshark-cli python-pipx 7zip xdotool libnotify xcb-util-cursor` |
+| Ubuntu, Debian | `sudo apt install wireshark-common pipx p7zip-full xdotool libnotify-bin libxcb-cursor0` |
+| Fedora | `sudo dnf install wireshark-cli pipx 7zip xdotool libnotify xcb-util-cursor` |
+| openSUSE Tumbleweed | `sudo zypper install wireshark python313-pipx 7zip xdotool libnotify-tools libxcb-cursor0` |
 
 On Debian and Ubuntu, installing `wireshark-common` asks "Should
 non-superusers be able to capture packets?". Answer **Yes**; "Allowing
@@ -87,7 +85,6 @@ What each package is for:
 | Package | What it is for |
 |---|---|
 | Wireshark's command-line part | captures the game's traffic (`dumpcap`) |
-| protontricks | starts Questlog inside the game's Proton environment |
 | pipx | installs A2Qlinux in a folder of its own |
 | 7zip / p7zip | unpacks Questlog's installer, now and for its updates |
 | xdotool | brings Questlog's window to the front |
@@ -96,11 +93,9 @@ What each package is for:
 
 Notes:
 
-- **Ubuntu** keeps protontricks in the `multiverse` section, which the
-  command above switches on. **Debian 13** has no protontricks package, so
-  the command installs it with pipx; that gives the `protontricks-launch`
-  command A2Qlinux uses. Do not use protontricks from Flatpak: A2Qlinux
-  needs the command in your normal system.
+- Questlog runs on the same Proton as the game, started the way Steam
+  starts it, so nothing else is needed for that. Earlier versions of
+  A2Qlinux needed protontricks; you can keep it or remove it.
 - **openSUSE** names pipx after the Python version: `python313-pipx` is for
   Python 3.13; pick the one matching `python3 --version`.
 - A2Qlinux's status window opens in a terminal: the first it finds of

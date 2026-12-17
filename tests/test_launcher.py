@@ -199,8 +199,8 @@ GAME_LAUNCH = {   # reaper -> container -> Proton's script -> steam.exe
     83811: (83778, "python3", "python3"),
     83812: (83811, "steam.exe", "c:\\windows\\system32\\steam.exe"),
 }
-QUESTLOG_LAUNCH = {   # protontricks-launch -> container, holding the session's wineserver and Questlog
-    80900: (1215, "protontricks-la", "/usr/bin/python"),
+QUESTLOG_LAUNCH = {   # a launcher of the container, holding the session's wineserver and Questlog
+    80900: (1215, "pv-adverb", "/usr/lib/pressure-vessel/from-host/bin/pv-adverb"),
     80960: (80900, "pv-adverb", "/usr/lib/pressure-vessel/from-host/libexec/steam-runtime-tools-0/pv-adverb"),
     81141: (80960, "wineserver", "/run/host/usr/share/steam/compatibilitytools.d/proton-cachyos-slr/files/bin/wineserver"),
     81148: (80960, "winedevice.exe", "C:\\windows\\system32\\winedevice.exe"),
@@ -357,31 +357,43 @@ class QuestlogProcessStatesTest(unittest.TestCase):
         self.assertEqual(sorted(q.questlog_process_states()), [(7, False, 53), (8, True, 24), (9, False, 1)])
 
 
+def make_wine(folder, proton_script, entry_point):
+    """A real a2qlinux.proton.Wine over a stand-in Proton and runtime laid out as Steam lays them out."""
+    from a2qlinux import proton
+    steam = folder / "Steam"
+    tool = folder / "compatibilitytools.d" / "fake-proton"
+    runtime = steam / "steamapps" / "common" / "SteamLinuxRuntime_4"
+    compat = steam / "steamapps" / "compatdata" / str(q.APPID)
+    for made in (tool, runtime, compat / "pfx"):
+        made.mkdir(parents=True)
+    (steam / "steamapps" / "libraryfolders.vdf").write_text(f'"libraryfolders"\n{{\n"0"\n{{\n"path" "{steam}"\n}}\n}}\n')
+    (steam / "steamapps" / "appmanifest_4183110.acf").write_text(
+        '"AppState"\n{\n"appid" "4183110"\n"installdir" "SteamLinuxRuntime_4"\n}\n')
+    (tool / "toolmanifest.vdf").write_text('"manifest"\n{\n"require_tool_appid" "4183110"\n}\n')
+    (compat / "config_info").write_text(f"11.0-100\n{tool}/files/lib/\n")
+    for path, text in ((tool / "proton", proton_script), (runtime / proton.ENTRY_POINT, entry_point)):
+        path.write_text(text)
+        path.chmod(0o755)
+    wine = proton.Wine(compat / "pfx", [steam], log=lambda line: None)
+    wine.choose()
+    return wine
+
+
 class QuestlogLaunchTest(unittest.TestCase):
     """Questlog's launch waits for the Wine session to end; the launcher still sees Questlog itself end."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
-        self.saved = q.shutil.which, q.os.environ.get("PATH")
-        # Stand-ins for protontricks, wine and wineserver: protontricks runs the
-        # command through the shell as the real one does; wine is "Questlog",
-        # exiting with code 7; `wineserver -w` lasts until the session-end file appears.
-        bin_dir = self.dir / "bin"
-        bin_dir.mkdir()
+        self.saved_which = q.shutil.which
+        # Stand-ins: Proton's script is "Questlog", exiting with code 7; the runtime's entry point runs the
+        # command, then - as the real container does while the session it brought up runs - lasts until
+        # the session-end file appears (or the test's folder is gone, so a failed test leaves nothing running).
         self.session_end = self.dir / "session-ended"
-        scripts = {
-            "protontricks": '#!/bin/bash\n[ "$1" = --no-background-wineserver ] || exit 90\nexec bash -c "$3"\n',
-            "protontricks-launch": "#!/bin/bash\nexit 0\n",
-            "wine": "#!/bin/bash\nexit 7\n",
-            # Also ends when the test's folder is gone, so a failed test leaves nothing running.
-            "wineserver": f'#!/bin/bash\nwhile [ ! -e {self.session_end} ] && [ -d {bin_dir} ]; do sleep 0.05; done\n',
-        }
-        for name, text in scripts.items():
-            (bin_dir / name).write_text(text)
-            (bin_dir / name).chmod(0o755)
-        q.os.environ["PATH"] = f"{bin_dir}:{self.saved[1]}"
-        q.shutil.which = lambda name: None if name == "systemd-run" else self.saved[0](name)
+        self.proton_script = '#!/bin/bash\n[ "$1" = runinprefix ] || exit 90\nexit 7\n'
+        self.entry_point = ('#!/bin/bash\n[ "$1" = --verb=run ] && [ "$2" = -- ] || exit 91\nshift 2\n"$@"\n'
+                            f'while [ ! -e {self.session_end} ] && [ -d {self.dir} ]; do sleep 0.05; done\n')
+        q.shutil.which = lambda name: None if name == "systemd-run" else self.saved_which(name)
         self.exe = self.dir / "Questlog.exe"
         self.exe.touch()
 
@@ -391,29 +403,28 @@ class QuestlogLaunchTest(unittest.TestCase):
         self.server = Server()
 
     def tearDown(self):
-        q.shutil.which = self.saved[0]
-        q.os.environ["PATH"] = self.saved[1]
+        q.shutil.which = self.saved_which
         self.session_end.touch()
         self.tmp.cleanup()
 
+    def wine(self):
+        return make_wine(self.dir, self.proton_script, self.entry_point)
+
     def test_questlogs_end_is_seen_while_its_launch_still_holds_the_session(self):
-        launch = q.launch_questlog(self.exe, self.server, str(self.dir / "bin" / "protontricks-launch"),
-                                   self.dir / "questlog.log")
+        launch = q.launch_questlog(self.exe, self.server, self.wine(), self.dir / "questlog.log")
         self.assertEqual(launch.wait(timeout=10), 7)
         self.assertIsNone(launch.process.poll())          # still waiting for the session to end
         self.session_end.touch()
         self.assertEqual(launch.process.wait(timeout=10), 0)
 
-    def test_a_failed_call_counts_as_questlog_ended(self):
-        (self.dir / "bin" / "protontricks").write_text("#!/bin/bash\nexit 3\n")
-        launch = q.launch_questlog(self.exe, self.server, str(self.dir / "bin" / "protontricks-launch"),
-                                   self.dir / "questlog.log")
+    def test_a_failed_launch_counts_as_questlog_ended(self):
+        self.entry_point = "#!/bin/bash\nexit 3\n"         # the runtime did not start
+        launch = q.launch_questlog(self.exe, self.server, self.wine(), self.dir / "questlog.log")
         self.assertEqual(launch.wait(timeout=10), 3)
 
     def test_wait_gives_up_after_its_timeout(self):
-        (self.dir / "bin" / "wine").write_text(f"#!/bin/bash\nsleep 5\n")
-        launch = q.launch_questlog(self.exe, self.server, str(self.dir / "bin" / "protontricks-launch"),
-                                   self.dir / "questlog.log")
+        self.proton_script = "#!/bin/bash\nsleep 5\n"
+        launch = q.launch_questlog(self.exe, self.server, self.wine(), self.dir / "questlog.log")
         with self.assertRaises(q.subprocess.TimeoutExpired):
             launch.wait(timeout=0.3)
         self.session_end.touch()
@@ -421,40 +432,40 @@ class QuestlogLaunchTest(unittest.TestCase):
 
     def test_command_and_its_scope(self):
         calls = []
+        wine = self.wine()
         saved_popen = q.subprocess.Popen
         q.subprocess.Popen = lambda command, **kwargs: calls.append((command, kwargs)) or saved_popen(["true"])
-        q.shutil.which = lambda name: "/usr/bin/systemd-run" if name == "systemd-run" else self.saved[0](name)
+        q.shutil.which = lambda name: "/usr/bin/systemd-run" if name == "systemd-run" else self.saved_which(name)
         try:
-            q.launch_questlog(self.exe, self.server, str(self.dir / "bin" / "protontricks-launch"),
-                              self.dir / "questlog.log", hidden=True)
-            q.launch_questlog(self.exe, self.server, str(self.dir / "bin" / "protontricks-launch"),
-                              self.dir / "questlog.log", hold_session=False)
+            q.launch_questlog(self.exe, self.server, wine, self.dir / "questlog.log", hidden=True)
+            q.launch_questlog(self.exe, self.server, wine, self.dir / "questlog.log", hold_session=False)
         finally:
             q.subprocess.Popen = saved_popen
         held, handover = calls
         command, kwargs = held
         self.assertEqual(command[:3], ["systemd-run", "--user", "--scope"])
-        tool = command[command.index("-c") - 2:]
-        self.assertEqual(tool[0], str(self.dir / "bin" / "protontricks"))
-        self.assertEqual(tool[1:3], ["--no-background-wineserver", "-c"])
-        self.assertTrue(tool[3].startswith(f"wine {self.exe} --no-sandbox --hidden; echo $? > "))
-        self.assertTrue(tool[3].endswith("; wineserver -w"))
-        self.assertEqual(tool[4], str(q.APPID))
+        launch = command[command.index(str(wine.runtime / "_v2-entry-point")):]
+        exit_file = str(self.dir / "questlog.exit")
+        self.assertEqual(launch[1:6], ["--verb=run", "--", "/bin/sh", "-c", '"$@"; echo $? > "$0"'])
+        self.assertEqual(launch[6:], [exit_file, str(wine.folder / "proton"), "runinprefix", str(self.exe),
+                                      "--no-sandbox", "--hidden"])
         self.assertEqual(kwargs["env"]["QUESTLOG_PROTON_BRIDGE"], "127.0.0.1:1:token")
-        self.assertIn("wpcap=n", kwargs["env"]["WINEDLLOVERRIDES"])
+        self.assertEqual(kwargs["env"]["STEAM_COMPAT_DATA_PATH"], str(wine.prefix.parent))
+        self.assertIn(str(self.dir), kwargs["env"]["PRESSURE_VESSEL_FILESYSTEMS_RW"].split(":"))  # Questlog's folder
+        self.assertIn("wpcap=n", kwargs["env"]["WINEDLLOVERRIDES"].split(";"))
         self.assertNotIn("version=", kwargs["env"]["WINEDLLOVERRIDES"])      # no version.dll of ours beside it
-        self.assertEqual(handover[0][0], str(self.dir / "bin" / "protontricks-launch"))
-        self.assertNotIn("wineserver -w", " ".join(handover[0]))
+        self.assertEqual(kwargs["env"]["WINEDEBUG"], q.os.environ.get("WINEDEBUG", "fixme-all"))
+        self.assertEqual(handover[0], wine.command(self.exe, "--no-sandbox"))  # no exit file, no scope
 
     def test_our_version_dll_is_loaded_only_when_it_is_ours(self):
         calls = []
+        wine = self.wine()
         saved_popen = q.subprocess.Popen
         q.subprocess.Popen = lambda command, **kwargs: calls.append(kwargs["env"]) or saved_popen(["true"])
         try:
             for content in (b"MZ " + q.FOCUS_SIGNATURE, b"MZ someone else's version.dll"):
                 (self.dir / "version.dll").write_bytes(content)
-                q.launch_questlog(self.exe, self.server, str(self.dir / "bin" / "protontricks-launch"),
-                                  self.dir / "questlog.log", hold_session=False)
+                q.launch_questlog(self.exe, self.server, wine, self.dir / "questlog.log", hold_session=False)
         finally:
             q.subprocess.Popen = saved_popen
         self.assertIn("version=n,b", calls[0]["WINEDLLOVERRIDES"].split(";"))
@@ -888,7 +899,7 @@ class OrphanedQuestlogTest(unittest.TestCase):
             patch.stop()
         self.tmp.cleanup()
 
-    def run_ctl(self, protontricks, command, log_path):
+    def run_ctl(self, wine, command, log_path):
         self.calls.append(command)
         if self.ctl_result == 0:
             self.alive.clear()
@@ -909,21 +920,21 @@ class OrphanedQuestlogTest(unittest.TestCase):
 
     def test_ended_like_a_quit_after_it_had_time_to_save(self):
         (self.log_path.with_name("questlog.exit")).write_text("0\n")
-        q.end_orphaned_questlog("protontricks-launch", self.log_path)
+        q.end_orphaned_questlog(None, self.log_path)
         self.assertEqual(self.calls, ["end-session", "wait"])
         self.assertIn("starting it again", self.logged[0])
 
     def test_a_hung_orphan_is_stopped_not_left(self):
         self.ctl_result = 1                      # its window did not answer
         self.wait_stops = True
-        q.end_orphaned_questlog("protontricks-launch", self.log_path)
+        q.end_orphaned_questlog(None, self.log_path)
         self.assertEqual(self.calls, ["end-session", "wait"])
         self.assertTrue(any("did not take the session end" in line for line in self.logged))
 
     def test_one_that_survives_is_reported(self):
         self.ctl_result = 1
         with self.assertRaises(RuntimeError) as caught:
-            q.end_orphaned_questlog("protontricks-launch", self.log_path)
+            q.end_orphaned_questlog(None, self.log_path)
         self.assertIn("could not be closed", str(caught.exception))
 
     def test_waits_for_the_orphans_exit_file(self):
@@ -931,7 +942,7 @@ class OrphanedQuestlogTest(unittest.TestCase):
         exit_file = self.log_path.with_name("questlog.exit")
         threading.Timer(0.1, lambda: exit_file.write_text("0\n")).start()
         started = time.monotonic()
-        q.end_orphaned_questlog("protontricks-launch", self.log_path)
+        q.end_orphaned_questlog(None, self.log_path)
         self.assertTrue(exit_file.exists())
         self.assertGreaterEqual(time.monotonic() - started, 0.09)
 

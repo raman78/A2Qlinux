@@ -367,8 +367,8 @@ def environment_lines(env=os.environ, steam_environ=False):
             (OK, "This session's environment (Questlog's): " + listed(env))]
 
 
-def proton_line(prefix, host_root="/"):
-    """(level, text): the Proton that last ran the prefix.
+def proton_line(prefix, roots, host_root="/"):
+    """(level, text): the Proton that last ran the prefix, and whether Questlog can be started on it.
 
     Proton rewrites config_info beside the prefix on a start whenever it
     differs. Its first line is the prefix's format version
@@ -376,12 +376,14 @@ def proton_line(prefix, host_root="/"):
     lines below are paths inside the Proton tool's folder, as the Steam
     runtime container sees them (/run/host/... is the host's /...). The
     build's own name is in that folder's `version` file ("<time> <name>").
+    Questlog runs on it inside the Steam Linux Runtime it names, looked up in
+    the libraries of the Steam installations `roots` (a2qlinux.proton).
     """
     try:
         lines = (Path(prefix).parent / "config_info").read_text(errors="replace").splitlines()
     except OSError:
         return NOTE, "Proton: unknown (no config_info next to the prefix; the game not started yet?)"
-    from .proton import folder_from_config_info, tool_name
+    from .proton import folder_from_config_info, is_proton, libraries, required_runtime, runtime_folder
     prefix_version = lines[0].strip() if lines else ""
     folder = folder_from_config_info(prefix, host_root)
     build = ""
@@ -394,12 +396,17 @@ def proton_line(prefix, host_root="/"):
         return NOTE, "Proton: unknown (config_info is empty)"
     shown = build or f"build unknown, prefix version {prefix_version}"
     text = f"Proton (last run): {shown}" + (f" (folder {folder.name})" if folder else "")
-    name = tool_name(folder) if folder else None
-    if not name:
-        # Questlog is started on this Proton by name (a2qlinux.proton); without one protontricks looks it
-        # up in Steam's app info cache, which it cannot read since Steam split that file (December 2026).
-        return NOTE, text + "; protontricks does not list this folder, so Questlog cannot be started on it"
-    return OK, text + f"; Questlog runs on it as {name!r}"
+    if not is_proton(folder):
+        return PROBLEM, text + ("; that folder holds no proton script (removed?), so Questlog cannot be started "
+                                "until AION 2 has run once more from Steam")
+    appid = required_runtime(folder)
+    if not appid:
+        return OK, text + "; Questlog runs on it without a runtime container (the Proton asks for none)"
+    runtime = runtime_folder(appid, libraries(roots))
+    if runtime is None:
+        return PROBLEM, text + (f"; the Steam Linux Runtime it needs (app {appid}) is not in Steam's libraries, "
+                                "so Questlog cannot be started on it; start AION 2 once from Steam")
+    return OK, text + f"; Questlog runs on it in {runtime.name}"
 
 
 def check_setup(results):
@@ -434,7 +441,7 @@ def check_steam(results, appid, qdir):
     try:
         prefix = launcher.game_prefix(appid, roots)
         results.append((OK, f"Game prefix: {prefix}"))
-        results.append(proton_line(prefix))
+        results.append(proton_line(prefix, roots))
         results.append(wine_dpi_line(prefix))
         results += environment_lines()
         dll = prefix / "drive_c" / "windows" / "system32" / "Npcap" / "wpcap.dll"

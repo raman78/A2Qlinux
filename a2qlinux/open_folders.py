@@ -18,11 +18,10 @@ system.reg (registry_state) and starts no Wine.
 
 from pathlib import Path
 import re
-import shutil
 import subprocess
 
 APPID = 3393110
-CTL_WAIT = 120          # s for protontricks-launch to start Wine and questlog_ctl.exe to answer
+CTL_WAIT = 120          # s for the game's Proton to start Wine and questlog_ctl.exe to answer
 HANDLER_KEY = r"Software\\Classes\\folder\\shell\\explore\\command"   # as system.reg spells it
 HANDLER_VALUE = r'"C:\windows\system32\winebrowser.exe" "%1"'           # what questlog_ctl.exe writes
 OUTCOMES = ("absent", "ours", "other", "set", "removed", "error")
@@ -69,14 +68,15 @@ def run_ctl(action):
 
     Raises RuntimeError when it cannot be run or gives no answer.
     """
-    from .launcher import CTL
-    protontricks = shutil.which("protontricks-launch")
-    if not protontricks:
-        raise RuntimeError("protontricks-launch is not installed (see 'missing' above)")
+    from .launcher import CTL, game_prefix, running_game_proton, steam_roots
+    from .proton import Wine
     if not CTL.is_file():
         raise RuntimeError(f"{CTL} is missing")
+    # On the game's Proton, as the launcher runs it (a2qlinux.proton); RuntimeError says what is missing.
+    wine = Wine(game_prefix(APPID), steam_roots(), log=lambda line: None)
+    wine.choose(running_game_proton(APPID))
     try:
-        done = subprocess.run([protontricks, "--appid", str(APPID), str(CTL), "folder-handler", action],
+        done = subprocess.run(wine.command(CTL, "folder-handler", action), env=wine.environment(share=[CTL.parent]),
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
                               timeout=CTL_WAIT, start_new_session=True)
     except subprocess.TimeoutExpired:

@@ -101,8 +101,24 @@ class OutcomeTest(unittest.TestCase):
     def test_run_ctl_reports_a_ctl_without_an_answer(self):
         import subprocess
         from unittest import mock
-        done = subprocess.CompletedProcess([], 1, stdout="", stderr="wine: could not load\nprotontricks: app not found\n")
-        with mock.patch.object(f.shutil, "which", return_value="/usr/bin/protontricks-launch"), \
+        done = subprocess.CompletedProcess([], 1, stdout="", stderr="wine: could not load\nwine: app not found\n")
+
+        class Wine:     # the game's Proton, as a2qlinux.proton.Wine chooses it; nothing is started here
+            def __init__(self, prefix, roots, log):
+                self.chosen = False
+
+            def choose(self, game_folder=None):
+                self.chosen = True
+
+            def command(self, *args):
+                assert self.chosen, "command() before choose(), which a2qlinux.proton.Wine refuses"
+                return ["true"]
+
+            def environment(self, share=()):
+                return {}
+        with mock.patch("a2qlinux.proton.Wine", Wine), \
+                mock.patch("a2qlinux.launcher.game_prefix", return_value="/nowhere/pfx"), \
+                mock.patch("a2qlinux.launcher.running_game_proton", return_value=None), \
                 mock.patch.object(f.subprocess, "run", return_value=done), \
                 mock.patch("a2qlinux.launcher.CTL") as ctl:
             ctl.is_file.return_value = True

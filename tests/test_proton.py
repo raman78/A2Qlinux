@@ -1,21 +1,16 @@
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from a2qlinux import proton
 
-CUSTOM = '''"compatibilitytools"
+TOOLMANIFEST = '''"manifest"
 {
-  "compat_tools"
-  {
-    "%s"
-    {
-      "install_path" "%s"
-      "display_name" "shown in Steam, not used by protontricks"
-      "from_oslist"  "windows"
-      "to_oslist"    "linux"
-    }
-  }
+  "version" "2"
+  "commandline" "/proton %%verb%%"
+  "require_tool_appid" "%s"
+  "use_sessions" "1"
 }
 '''
 
@@ -27,78 +22,68 @@ MANIFEST = '''"AppState"
 }
 '''
 
+LIBRARIES = '''"libraryfolders"
+{
+	"0"
+	{
+		"path"		"%s"
+	}
+	"1"
+	{
+		"path"		"%s"
+	}
+}
+'''
+
+# Stand-ins, run for real by the tests of the command: Proton's script runs the program it is given (here a
+# shell command line), and the runtime's entry point runs what follows "--", as the real ones do.
+FAKE_PROTON = '#!/bin/sh\n[ "$1" = runinprefix ] || exit 90\nshift\nexec sh -c "$1"\n'
+FAKE_ENTRY_POINT = '#!/bin/sh\n[ "$1" = --verb=run ] && [ "$2" = -- ] || exit 91\nshift 2\nexec "$@"\n'
+
 
 class ProtonTest(unittest.TestCase):
-    """Proton folders laid out as Steam and the Proton packages lay them out, in a temp directory."""
+    """Proton folders and Steam libraries laid out as Steam lays them out, in a temp directory."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        self.tools = self.root / "compatibilitytools.d"
-        self.common = self.root / "library" / "steamapps" / "common"
-        self.common.mkdir(parents=True)
-        self.compat = self.root / "library" / "steamapps" / "compatdata" / "3393110"
+        self.steam = self.root / "Steam"                     # a Steam installation, itself a library
+        self.games = self.root / "Games" / "SteamLibrary"    # a second library, holding the game
+        for library in (self.steam, self.games):
+            (library / "steamapps" / "common").mkdir(parents=True)
+        (self.steam / "steamapps" / "libraryfolders.vdf").write_text(LIBRARIES % (self.steam, self.games))
+        self.compat = self.games / "steamapps" / "compatdata" / "3393110"
         (self.compat / "pfx").mkdir(parents=True)
-        proton._told[0] = None              # what the process logged last; each test starts with nothing
+        self.logged = []
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def custom(self, folder, key, install_path="."):
-        (self.tools / folder).mkdir(parents=True)
-        (self.tools / folder / "compatibilitytool.vdf").write_text(CUSTOM % (key, install_path))
-        return self.tools / folder
+    def make_proton(self, name, runtime="4183110", dlls=("dxgi", "d3d11", "nvapi64", "kernel32")):
+        folder = self.root / "compatibilitytools.d" / name
+        (folder / "files" / "lib" / "wine" / "x86_64-windows").mkdir(parents=True)
+        (folder / "proton").write_text(FAKE_PROTON)
+        (folder / "proton").chmod(0o755)
+        if runtime:
+            (folder / "toolmanifest.vdf").write_text(TOOLMANIFEST % runtime)
+        for dll in dlls:
+            (folder / "files" / "lib" / "wine" / "x86_64-windows" / f"{dll}.dll").write_bytes(b"MZ")
+        return folder
 
-    def valve(self, appid, name, installdir):
-        (self.common / installdir).mkdir()
-        (self.common.parent / f"appmanifest_{appid}.acf").write_text(MANIFEST % (appid, name, installdir))
-        return self.common / installdir
+    def make_runtime(self, library, appid="4183110", installdir="SteamLinuxRuntime_4"):
+        folder = library / "steamapps" / "common" / installdir
+        folder.mkdir()
+        (folder / proton.ENTRY_POINT).write_text(FAKE_ENTRY_POINT)
+        (folder / proton.ENTRY_POINT).chmod(0o755)
+        (library / "steamapps" / f"appmanifest_{appid}.acf").write_text(
+            MANIFEST % (appid, "Steam Linux Runtime 4.0", installdir))
+        return folder
 
     def last_ran(self, folder):
         (self.compat / "config_info").write_text(f"11.0-100\n{folder}/files/share/fonts/\n{folder}/files/lib/\n")
 
-    # Names, as protontricks gives them (the values it lists as valid for PROTON_VERSION, 17 December 2026).
-
-    def test_a_custom_tool_is_named_by_its_key_not_its_folder(self):
-        self.assertEqual(proton.tool_name(self.custom("UMU-Proton-10.0-4", "UMU-Proton-10.0-4-proton")),
-                         "UMU-Proton-10.0-4-proton")
-        self.assertEqual(proton.tool_name(self.custom("proton-cachyos-slr", "proton-cachyos-slr")),
-                         "proton-cachyos-slr")
-
-    def test_the_key_keeps_its_case(self):
-        self.assertEqual(proton.tool_name(self.custom("ge", "GE-Proton11-6-x86_64")), "GE-Proton11-6-x86_64")
-
-    def test_a_manifest_beside_the_folder_that_points_into_it(self):
-        self.tools.mkdir()
-        (self.tools / "Proton-Tkg").mkdir()
-        (self.tools / "tkg.vdf").write_text(CUSTOM % ("proton_tkg_11", "Proton-Tkg"))
-        self.assertEqual(proton.tool_name(self.tools / "Proton-Tkg"), "proton_tkg_11")
-
-    def test_only_the_manifest_that_points_into_the_folder_counts(self):
-        self.tools.mkdir()
-        (self.tools / "Other").mkdir()
-        (self.tools / "Mine").mkdir()
-        (self.tools / "aaa.vdf").write_text(CUSTOM % ("other_tool", "Other"))     # read first, not ours
-        (self.tools / "zzz.vdf").write_text(CUSTOM % ("mine_tool", "Mine"))
-        self.assertEqual(proton.tool_name(self.tools / "Mine"), "mine_tool")
-
-    def test_of_two_entries_the_first_is_the_name_as_in_protontricks(self):
-        (self.tools / "two").mkdir(parents=True)
-        (self.tools / "two" / "compatibilitytool.vdf").write_text(
-            '"compatibilitytools" { "compat_tools" { "first_tool" { "install_path" "." } '
-            '"second_tool" { "install_path" "." } } }')
-        self.assertEqual(proton.tool_name(self.tools / "two"), "first_tool")
-
-    def test_a_steam_proton_is_named_by_its_manifest_not_its_folder(self):
-        self.assertEqual(proton.tool_name(self.valve(1493710, "Proton Experimental", "Proton - Experimental")),
-                         "Proton Experimental")
-        self.assertEqual(proton.tool_name(self.valve(2348590, "Proton 9.0", "Proton 9.0 (Beta)")), "Proton 9.0")
-
-    def test_a_folder_protontricks_would_not_list_has_no_name(self):
-        (self.tools / "empty").mkdir(parents=True)
-        self.assertIsNone(proton.tool_name(self.tools / "empty"))
-        self.assertIsNone(proton.tool_name(self.root / "gone"))
-        self.assertIsNone(proton.tool_name(self.common / "Proton 8.0"))       # no manifest for it
+    def wine(self):
+        return proton.Wine(self.compat / "pfx", [self.steam], self.logged.append)
 
     # Where the folder comes from.
 
@@ -124,67 +109,149 @@ class ProtonTest(unittest.TestCase):
         self.assertEqual(proton.folder_from_config_info(self.compat / "pfx", host_root=self.root),
                          self.root / "usr/share/steam/compatibilitytools.d/proton-cachyos-slr")
 
-    # The order: the player's, the one starting now, the one that ran last.
+    # The order: the one starting now, then the one that ran last.
 
     def test_the_proton_that_last_ran_the_game(self):
-        self.last_ran(self.valve(3658110, "Proton 11.0", "Proton 11.0"))
-        self.assertEqual(proton.choose(self.compat / "pfx"),
-                         ("Proton 11.0", "the Proton that last ran AION 2"))
+        folder = self.make_proton("Proton 11.0")
+        self.last_ran(folder)
+        self.assertEqual(proton.choose(self.compat / "pfx"), (folder, "the Proton that last ran AION 2"))
 
     def test_the_proton_steam_is_starting_wins_over_the_last_one(self):
         # The player switched Proton in Steam; config_info still names the old one until the game starts.
-        self.last_ran(self.valve(3658110, "Proton 11.0", "Proton 11.0"))
-        starting = self.custom("proton-cachyos-slr", "proton-cachyos-slr")
-        self.assertEqual(proton.choose(self.compat / "pfx", starting)[0], "proton-cachyos-slr")
+        self.last_ran(self.make_proton("Proton 11.0"))
+        starting = self.make_proton("proton-cachyos-slr")
+        self.assertEqual(proton.choose(self.compat / "pfx", starting),
+                         (starting, "the Proton Steam is starting AION 2 with"))
 
-    def test_the_players_own_setting_wins(self):
-        self.last_ran(self.valve(3658110, "Proton 11.0", "Proton 11.0"))
-        self.assertEqual(proton.choose(self.compat / "pfx", player="GE-Proton11-6")[0],
-                         "GE-Proton11-6")
-
-    def test_an_unusable_game_command_falls_back_and_says_so(self):
-        self.last_ran(self.valve(3658110, "Proton 11.0", "Proton 11.0"))
-        self.assertEqual(proton.choose(self.compat / "pfx", self.root / "odd")[0], "Proton 11.0")
+    def test_an_unusable_game_command_falls_back(self):
+        folder = self.make_proton("Proton 11.0")
+        self.last_ran(folder)
+        self.assertEqual(proton.choose(self.compat / "pfx", self.root / "odd")[0], folder)
 
     def test_nothing_to_go_by_says_why(self):
-        name, why = proton.choose(self.compat / "pfx")
-        self.assertIsNone(name)
+        folder, why = proton.choose(self.compat / "pfx")
+        self.assertIsNone(folder)
         self.assertIn("config_info", why)
         self.last_ran(self.root / "removed-proton")
-        name, why = proton.choose(self.compat / "pfx")
-        self.assertIsNone(name)
+        folder, why = proton.choose(self.compat / "pfx", self.root / "odd")
+        self.assertIsNone(folder)
         self.assertIn("removed-proton", why)
+        self.assertIn("odd", why)
 
-    def test_use_sets_the_variable_and_logs_it(self):
-        self.last_ran(self.custom("proton-cachyos-slr", "proton-cachyos-slr"))
-        env, logged = {}, []
-        self.assertEqual(proton.use_for_protontricks(self.compat / "pfx", None, logged.append, env, player=None),
-                         "proton-cachyos-slr")
-        self.assertEqual(env, {"PROTON_VERSION": "proton-cachyos-slr"})
-        self.assertIn("proton-cachyos-slr", logged[0])
+    # The runtime the Proton asks for.
 
-    def test_a_value_set_here_is_not_taken_for_the_players_next_time(self):
-        # Asked again before a later start of Questlog: the game now runs on another Proton.
-        self.last_ran(self.custom("proton-cachyos-slr", "proton-cachyos-slr"))
-        env, logged = {}, []
-        proton.use_for_protontricks(self.compat / "pfx", None, logged.append, env, player=None)
-        now = self.valve(3658110, "Proton 11.0", "Proton 11.0")
-        self.assertEqual(proton.use_for_protontricks(self.compat / "pfx", now, logged.append, env, player=None),
-                         "Proton 11.0")
-        self.assertEqual(env["PROTON_VERSION"], "Proton 11.0")
+    def test_the_runtime_is_the_one_the_proton_names_found_in_any_library(self):
+        self.make_runtime(self.steam, "1628350", "SteamLinuxRuntime_sniper")
+        wanted = self.make_runtime(self.games, "4183110", "SteamLinuxRuntime_4")
+        self.assertEqual(proton.required_runtime(self.make_proton("p")), "4183110")
+        self.assertEqual(proton.runtime_folder("4183110", proton.libraries([self.steam])), wanted)
 
-    def test_the_same_choice_is_logged_once(self):
-        self.last_ran(self.custom("proton-cachyos-slr", "proton-cachyos-slr"))
-        env, logged = {}, []
-        for _ in range(3):
-            proton.use_for_protontricks(self.compat / "pfx", None, logged.append, env, player=None)
-        self.assertEqual(len(logged), 1)
+    def test_libraries_are_the_installation_and_its_listed_folders_each_once(self):
+        self.assertEqual(proton.libraries([self.steam, self.root / "other"]), [self.steam, self.games, self.root / "other"])
 
-    def test_use_without_a_name_leaves_the_variable_unset_and_says_what_to_do(self):
-        env, logged = {}, []
-        self.assertIsNone(proton.use_for_protontricks(self.compat / "pfx", None, logged.append, env, player=None))
-        self.assertEqual(env, {})
-        self.assertIn("Start AION 2 once from Steam", logged[0])
+    def test_a_runtime_without_its_entry_point_is_not_found(self):
+        (self.make_runtime(self.steam) / proton.ENTRY_POINT).unlink()
+        self.assertIsNone(proton.runtime_folder("4183110", [self.steam]))
+
+    def test_a_proton_without_a_manifest_needs_no_runtime(self):
+        self.assertIsNone(proton.required_runtime(self.make_proton("old", runtime=None)))
+
+    # Choosing, as the launcher does.
+
+    def test_choose_logs_the_proton_and_runtime_once(self):
+        folder = self.make_proton("proton-cachyos-slr")
+        self.make_runtime(self.steam)
+        self.last_ran(folder)
+        wine = self.wine()
+        self.assertEqual(wine.choose(), folder)
+        wine.choose()
+        self.assertEqual(self.logged, [f"Proton for Questlog: {folder} (the Proton that last ran AION 2), "
+                                       "in SteamLinuxRuntime_4."])
+
+    def test_a_missing_runtime_stops_with_what_to_do(self):
+        self.last_ran(self.make_proton("proton-cachyos-slr"))
+        with self.assertRaisesRegex(RuntimeError, "app 4183110.*start AION 2 once from Steam"):
+            self.wine().choose()
+
+    def test_no_proton_at_all_stops_with_what_to_do(self):
+        with self.assertRaisesRegex(RuntimeError, "config_info.*Start AION 2 once from Steam"):
+            self.wine().choose()
+
+    def test_a_proton_chosen_before_is_kept_when_none_can_be_told_now_and_that_is_said(self):
+        folder = self.make_proton("p", runtime=None)
+        self.last_ran(folder)
+        wine = self.wine()
+        wine.choose()
+        (self.compat / "config_info").unlink()
+        self.assertEqual(wine.choose(), folder)
+        self.assertIn("Questlog stays on", self.logged[-1])
+
+    # The command and its environment.
+
+    def test_the_command_has_steams_shape(self):
+        folder = self.make_proton("p")
+        runtime = self.make_runtime(self.steam)
+        self.last_ran(folder)
+        wine = self.wine()
+        wine.choose()
+        self.assertEqual(wine.command("C:\\ctl.exe", "end-session"),
+                         [str(runtime / "_v2-entry-point"), "--verb=run", "--",
+                          str(folder / "proton"), "runinprefix", "C:\\ctl.exe", "end-session"])
+
+    def test_the_exit_code_reaches_the_file_through_the_runtime_and_without_it(self):
+        self.make_runtime(self.steam)
+        for runtime in ("4183110", None):
+            with self.subTest(runtime=runtime):
+                folder = self.make_proton(f"p-{runtime}", runtime=runtime)
+                self.last_ran(folder)
+                wine = self.wine()
+                wine.choose()
+                exit_file = self.root / f"exit-{runtime}"
+                # The fake Proton runs its "program" as a shell command line: the program exits with 7.
+                done = subprocess.run(wine.command("exit 7", exit_file=exit_file), env=wine.environment())
+                self.assertEqual(exit_file.read_text().strip(), "7", f"launch ended with {done.returncode}")
+
+    def test_the_environment_names_the_prefix_and_not_the_game(self):
+        folder = self.make_proton("p", runtime=None)
+        self.last_ran(folder)
+        wine = self.wine()
+        wine.choose()
+        env = wine.environment({"SteamAppId": "3393110", "SteamGameId": "3393110", "PATH": "/bin"})
+        self.assertNotIn("SteamAppId", env)
+        self.assertNotIn("SteamGameId", env)
+        self.assertEqual(env["STEAM_COMPAT_DATA_PATH"], str(self.compat))
+        self.assertEqual(env["STEAM_COMPAT_CLIENT_INSTALL_PATH"], str(self.steam))
+        self.assertEqual(env["PATH"], "/bin")
+
+    def test_the_folders_a_command_needs_are_shared_with_the_container(self):
+        folder = self.make_proton("p")
+        self.make_runtime(self.steam)
+        self.last_ran(folder)
+        wine = self.wine()
+        wine.choose()
+        env = wine.environment({proton.SHARED_VARIABLE: "/players/own"},
+                               share=[Path("/games/Questlog"), Path("/usr/share/steam/x")])
+        self.assertEqual(env[proton.SHARED_VARIABLE].split(":"),
+                         ["/players/own", str(self.compat), str(folder), "/games/Questlog"])
+
+    def test_without_a_container_nothing_is_shared(self):
+        folder = self.make_proton("p", runtime=None)
+        self.last_ran(folder)
+        wine = self.wine()
+        wine.choose()
+        self.assertNotIn(proton.SHARED_VARIABLE, wine.environment({}, share=[Path("/games")]))
+
+    def test_dxvk_overrides_only_for_what_the_proton_ships(self):
+        folder = self.make_proton("p", runtime=None, dlls=("dxgi", "d3d11", "kernel32"))
+        self.assertEqual(proton.shipped_dlls(folder), {"dxgi", "d3d11"})
+        self.last_ran(folder)
+        wine = self.wine()
+        wine.choose()
+        self.assertEqual(wine.environment({}, ["wpcap=n"])["WINEDLLOVERRIDES"], "wpcap=n;dxgi=n;d3d11=n")
+
+    def test_overrides_ours_win_and_the_players_win_over_dxvks(self):
+        merged = proton.merge_overrides("wpcap=b;dxgi,d3d11=b;foo=", ["wpcap=n", "version=n,b"], {"dxgi", "d3d9"})
+        self.assertEqual(merged, "wpcap=n;dxgi=b;d3d11=b;foo=;version=n,b;d3d9=n")
 
 
 if __name__ == "__main__":

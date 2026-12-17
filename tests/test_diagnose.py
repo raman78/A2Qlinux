@@ -176,51 +176,63 @@ class SystemLinesTest(unittest.TestCase):
 class ProtonLineTest(unittest.TestCase):
     """config_info as Proton writes it: the prefix version, then paths in the tool's folder."""
 
-    def line(self, config_info, tool=None, version=None, key=None, manifest=None):
+    def line(self, config_info, tool=None, version=None, runtime=None, installed=True, script=True):
         import tempfile
         from pathlib import Path
         with tempfile.TemporaryDirectory() as root:
-            compat = Path(root) / "compatdata" / "3393110"
+            steam = Path(root) / "steam"
+            compat = steam / "steamapps" / "compatdata" / "3393110"
             (compat / "pfx").mkdir(parents=True)
             if config_info is not None:
                 (compat / "config_info").write_text(config_info)
             if tool:
                 (Path(root) / tool).mkdir(parents=True)
+                if script:
+                    (Path(root) / tool / "proton").write_text("#!/usr/bin/env python3\n")
                 if version is not None:
                     (Path(root) / tool / "version").write_text(version)
-                if key:
-                    (Path(root) / tool / "compatibilitytool.vdf").write_text(
-                        '"compatibilitytools" { "compat_tools" { "%s" { "install_path" "." } } }' % key)
-                if manifest:
-                    (Path(root) / tool).parent.parent.joinpath("appmanifest_1.acf").write_text(
-                        '"AppState" { "appid" "1" "name" "%s" "installdir" "%s" }' % (manifest, Path(tool).name))
-            return d.proton_line(compat / "pfx", host_root=root)
+                if runtime:
+                    (Path(root) / tool / "toolmanifest.vdf").write_text(
+                        '"manifest" { "require_tool_appid" "%s" }' % runtime)
+                    if installed:
+                        (steam / "steamapps" / "common" / "SteamLinuxRuntime_4").mkdir(parents=True)
+                        (steam / "steamapps" / "common" / "SteamLinuxRuntime_4" / "_v2-entry-point").touch()
+                        (steam / "steamapps" / f"appmanifest_{runtime}.acf").write_text(
+                            '"AppState" { "appid" "%s" "installdir" "SteamLinuxRuntime_4" }' % runtime)
+            return d.proton_line(compat / "pfx", [steam], host_root=root)
 
     def test_proton_ge_through_a_latest_link_folder(self):
         tool = "steam/compatibilitytools.d/Proton-GE Latest"
         self.assertEqual(self.line(f"11.0-100\n/{tool}/files/share/fonts/\n", tool, "1762156778 GE-Proton11-12\n",
-                                   key="GE-Proton11-12"),
+                                   runtime="4183110"),
                          (d.OK, "Proton (last run): GE-Proton11-12 (folder Proton-GE Latest); "
-                                "Questlog runs on it as 'GE-Proton11-12'"))
+                                "Questlog runs on it in SteamLinuxRuntime_4"))
 
     def test_a_tool_seen_from_inside_the_runtime_container(self):
         tool = "usr/share/steam/compatibilitytools.d/proton-cachyos-slr"
         self.assertEqual(self.line(f"CachyOS-11.0-100\n/run/host/{tool}/files/lib/\n", tool,
-                                   "1792530497 cachyos-11.0-20261015-slr\n", key="proton-cachyos-slr"),
+                                   "1792530497 cachyos-11.0-20261015-slr\n", runtime="4183110"),
                          (d.OK, "Proton (last run): cachyos-11.0-20261015-slr (folder proton-cachyos-slr); "
-                                "Questlog runs on it as 'proton-cachyos-slr'"))
+                                "Questlog runs on it in SteamLinuxRuntime_4"))
 
     def test_without_a_version_file_the_prefix_version_is_named_as_such(self):
-        tool = "home/u/steamapps/common/Proton 10.0"
-        self.assertEqual(self.line(f"10.0-102\n/{tool}/files/share/fonts/\n", tool, manifest="Proton 10.0"),
-                         (d.OK, "Proton (last run): build unknown, prefix version 10.0-102 (folder Proton 10.0); "
-                                "Questlog runs on it as 'Proton 10.0'"))
+        tool = "home/u/steamapps/common/Proton 5.0"
+        self.assertEqual(self.line(f"5.0-10\n/{tool}/dist/share/fonts/\n", tool),
+                         (d.OK, "Proton (last run): build unknown, prefix version 5.0-10 (folder Proton 5.0); "
+                                "Questlog runs on it without a runtime container (the Proton asks for none)"))
 
-    def test_a_proton_protontricks_does_not_list_is_a_note(self):
+    def test_a_removed_proton_is_a_problem(self):
         tool = "steam/compatibilitytools.d/removed"
-        level, text = self.line(f"11.0-100\n/{tool}/files/lib/\n", tool, "1 some-build\n")
-        self.assertEqual(level, d.NOTE)
-        self.assertIn("cannot be started on it", text)
+        level, text = self.line(f"11.0-100\n/{tool}/files/lib/\n", tool, "1 some-build\n", script=False)
+        self.assertEqual(level, d.PROBLEM)
+        self.assertIn("holds no proton script", text)
+
+    def test_a_missing_runtime_is_a_problem(self):
+        tool = "steam/compatibilitytools.d/p"
+        level, text = self.line(f"11.0-100\n/{tool}/files/lib/\n", tool, "1 b\n", runtime="4183110",
+                                installed=False)
+        self.assertEqual(level, d.PROBLEM)
+        self.assertIn("app 4183110", text)
 
     def test_not_started_yet(self):
         self.assertEqual(self.line(None)[0], d.NOTE)

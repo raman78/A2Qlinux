@@ -8,7 +8,10 @@
  * one can switch between the game and a Linux program while it runs and see
  * what Wine and Questlog do (issue #3). Read only: it changes nothing.
  *
- * Run in the game prefix:  protontricks-launch --appid 3393110 tools/foreground_probe.exe 20
+ * Run in the game prefix, on the game's Proton (docs/ARCHITECTURE.md §5.3), from the repository root:
+ *   python3 -c 'import subprocess; from a2qlinux import launcher as l, proton;
+ *     w = proton.Wine(l.game_prefix(l.APPID), l.steam_roots()); w.choose();
+ *     subprocess.run(w.command("tools/foreground_probe.exe", "20"), env=w.environment())'
  * Each line: seconds since start, the window handle, its process id and
  * program, class and title ("(none)" when there is no foreground window);
  * whether the game's window (class UnrealWindow) is topmost; how many of
