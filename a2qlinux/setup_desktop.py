@@ -547,7 +547,14 @@ def main():
     kde_problem = kde_overlays.setup_step(args.kde_overlays)
     if kde_problem:
         print(f"Note: {kde_problem}.", file=sys.stderr)
-    # A note too: only the Open Folder buttons depend on it.
+    # A note too: only the Open Folder buttons depend on it. It runs through protontricks, which is told
+    # the game's Proton first (a2qlinux.proton); without a prefix the step itself says what to do.
+    from .launcher import APPID, game_prefix
+    from . import proton
+    try:
+        proton.use_for_protontricks(game_prefix(APPID))
+    except RuntimeError:
+        pass
     folders_problem = open_folders.setup_step(args.open_folders, input, sys.stdin.isatty())
     if folders_problem:
         print(f"Note: {folders_problem}.", file=sys.stderr)

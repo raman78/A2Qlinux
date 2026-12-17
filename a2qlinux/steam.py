@@ -23,7 +23,7 @@ import subprocess
 import sys
 import time
 
-from . import APP_NAME, ICON
+from . import APP_NAME, ICON, proton
 from .desktop import LOCK
 from .launcher import APPID, game_processes
 
@@ -74,6 +74,10 @@ def main():
     if not args:
         print("usage: a2qlinux-steam [--close-with-game] [--no-auto-update] %command%", file=sys.stderr)
         return 2
+    # The Proton Steam is starting the game with, so that Questlog runs on the same one (a2qlinux.proton).
+    folder = proton.folder_from_command(args)
+    if folder:
+        options.append(proton.game_proton_option(folder))
     started = subprocess.run(
         ["systemd-run", "--user", "--quiet", "--collect", f"--unit=questlog-aion2-{os.getpid()}",
          sys.executable, "-m", "a2qlinux.desktop", "--for-game", *options],

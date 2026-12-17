@@ -39,7 +39,7 @@ import sys
 import threading
 import time
 
-from . import APP_NAME, ICON, config, shown_version
+from . import APP_NAME, ICON, config, proton, shown_version
 from . import update as questlog_update
 from .focus import FocusFollower
 from .pcap_bridge import BridgeServer, read_records
@@ -292,6 +292,40 @@ def focus_dll_ours(questlog_dir):
         return False
 
 
+def game_proton_processes(appid):
+    """[(pid, args)] of Proton's own processes starting or running this game, this user's.
+
+    Proton's process is `python3 <folder>/proton <verb> <...>AION2.exe`, the
+    game's parent for as long as it runs; <verb> is `waitforexitandrun` as
+    Steam starts it, or `run` once a2qlinux-steam has switched it. Steam's
+    reaper and the runtime container carry the original command line too, so
+    only that exact shape counts.
+    """
+    found, uid = [], str(os.getuid())
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit():
+            continue
+        args = _read(f"/proc/{entry.name}/cmdline", 8192).split("\0")
+        if len(args) < 4 or not Path(args[0]).name.startswith("python") or not args[1].endswith("/proton") \
+                or args[2] not in ("waitforexitandrun", "run") or not args[3].lower().endswith("aion2.exe"):
+            continue
+        status = dict(line.split(":", 1) for line in _read(f"/proc/{entry.name}/status").splitlines() if ":" in line)
+        if status.get("Uid", "").split()[:1] != [uid]:
+            continue
+        env = dict(item.split("=", 1) for item in _read(f"/proc/{entry.name}/environ").split("\0") if "=" in item)
+        if any(env.get(key) == str(appid) for key in ("SteamAppId", "STEAM_APPID", "SteamGameId")) \
+                or Path(env.get("STEAM_COMPAT_DATA_PATH", "/")).name == str(appid):
+            found.append((int(entry.name), args))
+    return found
+
+
+def running_game_proton(appid):
+    """The Proton folder the game is being started or runs with now, or None (a2qlinux.proton)."""
+    for _, args in game_proton_processes(appid):
+        return Path(args[1]).parent
+    return None
+
+
 def steam_launch_pending(appid):
     """True while Steam is starting the game and Proton waits for a free prefix.
 
@@ -304,25 +338,8 @@ def steam_launch_pending(appid):
     """
     if game_processes(appid, ["aion2.exe"])["aion2.exe"]:
         return False
-    uid = str(os.getuid())
-    for entry in os.scandir("/proc"):
-        if not entry.name.isdigit():
-            continue
-        args = _read(f"/proc/{entry.name}/cmdline", 8192).split("\0")
-        # Only Proton's own process counts: python3 <...>/proton waitforexitandrun <...>AION2.exe.
-        # Steam's reaper and the runtime container carry the original command
-        # line too, even after the a2qlinux-steam wrapper has switched Proton to "run".
-        if len(args) < 4 or not Path(args[0]).name.startswith("python") or not args[1].endswith("/proton") \
-                or args[2] != "waitforexitandrun" or not args[3].lower().endswith("aion2.exe"):
-            continue
-        status = dict(line.split(":", 1) for line in _read(f"/proc/{entry.name}/status").splitlines() if ":" in line)
-        if status.get("Uid", "").split()[:1] != [uid]:
-            continue
-        env = dict(item.split("=", 1) for item in _read(f"/proc/{entry.name}/environ").split("\0") if "=" in item)
-        if any(env.get(key) == str(appid) for key in ("SteamAppId", "STEAM_APPID", "SteamGameId")) \
-                or Path(env.get("STEAM_COMPAT_DATA_PATH", "/")).name == str(appid):
-            return True
-    return False
+    # Only Proton's own process still waiting counts; one switched to "run" is not waiting.
+    return any(args[2] == "waitforexitandrun" for _, args in game_proton_processes(appid))
 
 
 def wait_for_game_or_cancel(appid):
@@ -1427,6 +1444,9 @@ def main():
     parser.add_argument("--close-with-game", action="store_true",
                         help=f"close Questlog {GAME_EXIT_GRACE} s after AION 2 exits "
                              "(default: Questlog stays open, e.g. to look through fights afterwards)")
+    parser.add_argument("--game-proton", type=proton.game_proton_folder, metavar="FOLDER",
+                        help="the Proton folder Steam is starting AION 2 with; passed by a2qlinux-steam, so "
+                             "that Questlog runs on the same Proton (default: the one that last ran the game)")
     version = shown_version()
     parser.add_argument("--version", action="version", version=f"A2Qlinux {version}")
     args = parser.parse_args()
@@ -1455,6 +1475,12 @@ def main():
         session_lock(state_dir)
         # Only the launcher holding the lock writes the file; earlier lines are kept until now.
         LOG_FILE.open(state_dir / "launcher.log")
+        # Before the first protontricks call: name the game's Proton for it (a2qlinux.proton, §5.3).
+        try:
+            proton_prefix = game_prefix(APPID)
+        except RuntimeError:
+            proton_prefix = None            # said again, with what to do, where the prefix is needed below
+        proton.use_for_protontricks(proton_prefix, running_game_proton(APPID) or args.game_proton, log)
         dumpcap = system_dumpcap()
         running = running_questlog_state(game_processes(APPID, ["questlog.exe"])["questlog.exe"])
         if running == "orphaned":
@@ -1493,6 +1519,9 @@ def main():
                 if auto_update and questlog_update.install_staged(executable.parent, state_dir, log):
                     trial["until"] = time.monotonic() + UPDATE_TRIAL
                 install_focus_dll(executable.parent)
+                # The game's Proton as it is now: a game started meanwhile, without the launch option, may
+                # run on another one than at this launcher's start (a2qlinux.proton, §5.3).
+                proton.use_for_protontricks(prefix, running_game_proton(APPID) or args.game_proton, log)
                 log(f"Starting Questlog {questlog_update.installed_version(executable.parent) or '(version unknown)'}.")
                 started = launch_questlog(executable, server, protontricks, log_path, hidden=hidden)
                 start_watch.started(hidden)

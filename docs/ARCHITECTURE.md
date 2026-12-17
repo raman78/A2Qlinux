@@ -71,7 +71,8 @@ open a status window (§12 "Shown version", §9.1).
 | `a2qlinux/focus.py` | Linux, in the launcher | `ActiveWindowWatch`: whether the desktop's active window is one of Wine's, from X11's `_NET_ACTIVE_WINDOW` (§6.12) |
 | `a2qlinux/desktop.py` | Linux | entry point of the menu entry and of `a2qlinux-steam`; opens the launcher in a terminal; one launcher at a time |
 | `a2qlinux/tray.py` | Linux, child of the launcher; `--check` from `a2qlinux-setup` | our tray icon (PyQt6, drawn by the desktop's system tray) |
-| `a2qlinux/steam.py` (`a2qlinux-steam`) | Linux, as Steam's launch option | starts the launcher with the game; lets the game join a running Questlog |
+| `a2qlinux/steam.py` (`a2qlinux-steam`) | Linux, as Steam's launch option | starts the launcher with the game, naming the Proton the game starts with; lets the game join a running Questlog |
+| `a2qlinux/proton.py` | Linux, in the launcher and `a2qlinux-setup` | which Proton runs the game, named for protontricks (`PROTON_VERSION`, §5.3) |
 | `a2qlinux/config.py` | Linux, in every command | user settings from `~/.config/a2qlinux/config.toml` (§13) |
 | `a2qlinux/update.py` | Linux, in the launcher; `install_fresh` from `a2qlinux-setup` | stages new Questlog versions in the background, installs them at the next start; installs Questlog the first time (§6.6) |
 | `a2qlinux/setup_desktop.py` (`a2qlinux-setup`) | Linux, by hand; `refresh_entries` on every `a2qlinux` start | dependency, capture and tray checks with the commands that fix them (§14); first Questlog installation (§6.6); menu entry, icon (§12, "Name and icon"); keeps the menu entry (and an existing desktop shortcut) running this installation's `a2qlinux`, with the current name and icon |
@@ -148,6 +149,8 @@ open a status window (§12 "Shown version", §9.1).
    questlog.exit; wineserver -w'` in a systemd scope of its own, so that the
    launch outlives Questlog for as long as the Wine session is in use (§5.1,
    "The launch holds the session"). It passes:
+   - `PROTON_VERSION`, the game's Proton by name, so that protontricks uses
+     it without reading Steam's app info cache (§5.3);
    - `QUESTLOG_PROTON_BRIDGE=127.0.0.1:<port>:<token>`, read by the DLL;
    - `WINEDLLOVERRIDES=wpcap=n`, because Wine ships a builtin `wpcap` and
      loads it instead of a native file of that name, even when Questlog
@@ -482,6 +485,95 @@ An earlier version started the launcher with `--wait-for-game`, which
 started Questlog only once `AION2.exe` had run for 2 s. The game's launch
 then owned the Wine session, and after every game Questlog had to be
 restarted to release Steam (§6.7).
+
+### 5.3 Which Proton Questlog runs on
+
+Questlog and the game share one Wine session in one prefix, so they have to
+run on the same Proton: two Protons would bring up two `wineserver`s of
+different builds over the same prefix. A2Qlinux starts every Windows program
+in the prefix through protontricks, which needs to be told which Proton to
+use.
+
+**What failed.** protontricks finds a game's Proton in Steam's app info
+cache, `appcache/appinfo.vdf`. The Steam client of 17 December 2026 split
+that file into `appcache/appinfo/appinfo_00.vdf` … `appinfo_ff.vdf` (256
+files). protontricks 1.14.1 (Arch) and 1.15.2 (the newest, 28 November
+2026) then stop with `FileNotFoundError` before running anything, so
+Questlog ended half a second after each start ("Questlog has exited (code
+1)"), and so did every helper call. protontricks' own issue for it
+(Matoking/protontricks#518) was open on that day.
+
+**What A2Qlinux does** (`a2qlinux/proton.py`). protontricks reads
+`PROTON_VERSION`, the name of a Proton, and with it set never opens the app
+info cache. A2Qlinux sets it itself, from what says for certain which Proton
+runs the game, in this order (`choose`):
+
+1. `PROTON_VERSION` the player set before A2Qlinux started
+   (`PLAYER_SETTING`, read once at the start of the process, so that a value
+   A2Qlinux set is never taken for the player's): kept.
+2. The Proton of the game being started or running now. While it runs, the
+   game's parent is Proton's own process, `python3 <folder>/proton
+   waitforexitandrun|run …AION2.exe` (`game_proton_processes`,
+   `running_game_proton` in the launcher, shared with
+   `steam_launch_pending`, §5.2). Before the game starts, the Steam launch
+   option takes the folder from the command it is about to run
+   (`folder_from_command`) and hands it to the launcher as
+   `--game-proton=<folder>` (`game_proton_option`). An argument, not an
+   environment variable: some terminals (GNOME Terminal's server) start the
+   status window with an environment of their own. Percent-encoded, since a
+   terminal reached as `x-terminal-emulator -e` may join its words into one
+   string, and folders such as `Proton - Experimental` hold spaces.
+3. The Proton that last ran the game: `config_info` beside the prefix, which
+   Proton rewrites whenever another Proton starts the game
+   (`folder_from_config_info`, also behind `--diagnose`'s Proton line).
+
+The launcher asks before its first protontricks call and again before every
+start of Questlog (`start_questlog`), so a restart during play, or the start
+after a game launched without the launch option (§5.2), takes the Proton the
+game runs on then. It logs "Proton for Questlog: <name> (<how it was
+found>)." whenever the choice changes. `a2qlinux-setup` sets it before its
+Open Folder step.
+
+A folder is named the way protontricks names it (its `steam.py`), checked
+against the list of valid values protontricks prints for a wrong name
+(`tool_name`):
+
+| Proton | Name | From |
+|---|---|---|
+| installed outside Steam (`compatibilitytools.d`) | the first key under `compatibilitytools` > `compat_tools`, case kept | the `compatibilitytool.vdf` in the folder, or a `*.vdf` beside it, whose `install_path` (relative to that file) is the folder |
+| installed by Steam (`steamapps/common/<installdir>`) | the manifest's `name` (older manifests: `userconfig` > `name`) | the library's `appmanifest_<appid>.acf` whose `installdir` is the folder |
+
+The folder name is not the name: `UMU-Proton-10.0-4` is
+`UMU-Proton-10.0-4-proton`, `Proton - Experimental` is `Proton
+Experimental`, `Proton 9.0 (Beta)` is `Proton 9.0`. Checked on 17 December
+2026 with every Proton installed on the development machine (CachyOS, GE,
+UMU, Experimental, Hotfix, 9.0, 10.0, 11.0): each name resolved and
+protontricks 1.14.1 ran a command with it.
+
+When no name can be told (the game never started, its Proton removed since),
+nothing is set and the launcher says why and what to do: start the game once
+from Steam. protontricks then falls back to its own lookup, which fails with
+the split cache. `--diagnose` shows the name on its Proton line ("Questlog
+runs on it as '<name>'"), or a note when the folder is not one protontricks
+lists.
+
+protontricks' own lookup reads the Proton chosen in Steam's settings
+(`CompatToolMapping` in `config/config.vdf`, resolved through the app info
+cache). Right after the player switches Proton for AION 2, that is not yet
+the one that ran the prefix, so a Questlog started from the menu then ran on
+another Proton than the game had last used. Steps 2 and 3 avoid that. Once
+protontricks reads the split cache, nothing changes here: `PROTON_VERSION`
+keeps priority over its lookup.
+
+**Not covered:** a Questlog already running when the player switches Proton
+in Steam and starts the game. The game then joins a session of the other
+Proton; Questlog has to be quit first. That was so before as well.
+
+**Considered:** starting Questlog the way Steam starts the game, through the
+Steam Runtime's `_v2-entry-point` and Proton's `proton` script, without
+protontricks. It would remove the dependency on protontricks altogether, but
+§5.1's session handling rests on how protontricks runs and ends its
+container; not done for this fix.
 
 ## 6. Living with the game in one session
 
@@ -1567,6 +1659,7 @@ skip the hiding while the main window is topmost or above the game.
 
 | Symptom | Cause | Where to look |
 |---|---|---|
+| "Questlog has exited (code 1)" half a second after every start; `questlog.log` ends in protontricks' `FileNotFoundError: …/appcache/appinfo.vdf` | protontricks looked up the game's Proton itself, in Steam's app info cache, which Steam split in December 2026 (§5.3); A2Qlinux could not name the Proton | the launcher's "Could not tell which Proton runs AION 2: …" line; start the game once from Steam |
 | Questlog quits at once, "GPU process isn't usable" | Chromium's sandbox inside Steam's container (§7.1) | `questlog.log` |
 | "Questlog hung at its start: … Ending it and starting it again." | Wine's start of Questlog's first process hung (§6.9) | none; "stuck process" names the copy that hung |
 | "Questlog hung at its start again …" (notification), launcher ends with code 1 | the start hung twice in a row (§6.9) | start again from the menu; `questlog.log`, a problem report |
@@ -1838,7 +1931,7 @@ windows still reach the screen through the X11 driver. Checked 30 November
 | `OpenGL:` | `gpu_lines` | `glxinfo -B`, where installed: renderer and version (Mesa's version on AMD and Intel) | `note` for `llvmpipe`, `softpipe`, `swrast`: no graphics driver in use |
 | `Monitors (as Wine sees them):` | `display_lines` | `xrandr --listmonitors` | Wine draws through X11 (XWayland under Wayland), so this is where Questlog places its overlays |
 | `Desktop scale:` | `display_lines` | KDE: `kscreen-doctor -j` (enabled outputs); GNOME: `<scale>` in `~/.config/monitors.xml` | GNOME without that file: never changed, 1 |
-| `Proton (last run):` | `proton_line` | `config_info` beside the prefix, and the `version` file of the tool folder its paths lie in | see below |
+| `Proton (last run):` | `proton_line` | `config_info` beside the prefix, and the `version` file of the tool folder its paths lie in; the name Questlog is started on it with (`proton.tool_name`, §5.3) | see below; a note when protontricks does not list that folder |
 | `Wine DPI:` | `wine_dpi_line` | every `LogPixels` under `Control Panel\Desktop` and `Software\Wine\Fonts` (`user.reg`) and both `Hardware Profiles` keys (`system.reg`) | each with its key: which one Wine applies was not checked; 96 is 100 % |
 | `Steam's environment:` | `environment_lines`, `steam_environment` | `/proc/<pid>/environ` of `steam.sh` (what the session handed Steam), else of `steamrt64/steam` | what the game starts with besides its launch option |
 | `This session's environment (Questlog's):` | `environment_lines` | this process's environment | what Questlog's launch inherits |

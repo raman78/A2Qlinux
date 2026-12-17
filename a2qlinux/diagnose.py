@@ -57,19 +57,22 @@ QUESTLOG_LOG_HEAD, QUESTLOG_LOG_TAIL = 400, 800
 
 # ---------------------------------------------------------------- Steam's files
 
-def parse_vdf(text):
+def parse_vdf(text, lower_keys=True):
     """Steam's text KeyValues (localconfig.vdf, libraryfolders.vdf) as nested dicts, keys lower-cased.
 
     Steam writes keys in varying case ("apps", "Apps"), so lookups use lower
-    case. A file cut short gives what was read up to there.
+    case. lower_keys=False keeps them as written, for a key that is itself a
+    name (a compatibility tool's, a2qlinux.proton). A file cut short gives
+    what was read up to there.
     """
+    case = str.lower if lower_keys else str
     tokens = re.findall(r'"((?:[^"\\]|\\.)*)"|([{}])', text)
     root, stack, key = {}, [], None
     current = root
     for quoted, brace in tokens:
         if brace == "{":
             child = {}
-            current[(key or "").lower()] = child
+            current[case(key or "")] = child
             stack.append(current)
             current, key = child, None
         elif brace == "}":
@@ -79,7 +82,7 @@ def parse_vdf(text):
         elif key is None:
             key = quoted
         else:
-            current[key.lower()] = quoted.replace('\\"', '"').replace("\\\\", "\\")
+            current[case(key)] = quoted.replace('\\"', '"').replace("\\\\", "\\")
             key = None
     return root
 
@@ -378,21 +381,25 @@ def proton_line(prefix, host_root="/"):
         lines = (Path(prefix).parent / "config_info").read_text(errors="replace").splitlines()
     except OSError:
         return NOTE, "Proton: unknown (no config_info next to the prefix; the game not started yet?)"
+    from .proton import folder_from_config_info, tool_name
     prefix_version = lines[0].strip() if lines else ""
-    folder = next((line.split("/files/", 1)[0] for line in lines[1:] if "/files/" in line), "")
-    if folder.startswith("/run/host/"):
-        folder = folder[len("/run/host"):]
+    folder = folder_from_config_info(prefix, host_root)
     build = ""
     if folder:
         try:
-            build = (Path(host_root) / folder.lstrip("/") / "version").read_text(errors="replace").split()[-1]
+            build = (folder / "version").read_text(errors="replace").split()[-1]
         except (OSError, IndexError):
             build = ""
     if not (build or prefix_version):
         return NOTE, "Proton: unknown (config_info is empty)"
-    tool = Path(folder).name if folder else ""
     shown = build or f"build unknown, prefix version {prefix_version}"
-    return OK, f"Proton (last run): {shown}" + (f" (folder {tool})" if tool else "")
+    text = f"Proton (last run): {shown}" + (f" (folder {folder.name})" if folder else "")
+    name = tool_name(folder) if folder else None
+    if not name:
+        # Questlog is started on this Proton by name (a2qlinux.proton); without one protontricks looks it
+        # up in Steam's app info cache, which it cannot read since Steam split that file (December 2026).
+        return NOTE, text + "; protontricks does not list this folder, so Questlog cannot be started on it"
+    return OK, text + f"; Questlog runs on it as {name!r}"
 
 
 def check_setup(results):
