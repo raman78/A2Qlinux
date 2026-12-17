@@ -3,7 +3,7 @@
 What changed for players, release by release. Technical details are in
 `docs/ARCHITECTURE.md`.
 
-## [Unreleased]
+## [0.10.0] — 2026-12-17
 
 ### Changed
 - A2Qlinux no longer needs protontricks. Questlog now starts on the game's
@@ -12,6 +12,9 @@ What changed for players, release by release. Technical details are in
   protontricks can stay installed or be removed. The status window's line
   "Proton for Questlog" now also names the Steam Linux Runtime Questlog
   runs in.
+- `questlog.log` no longer fills with Wine's routine "fixme" messages
+  (thousands per session); Wine's error messages stay in it for problem
+  reports.
 
 ## [0.9.0] — 2026-12-17
 
