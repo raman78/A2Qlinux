@@ -99,6 +99,17 @@
    "sha512": "SRGbwGvqJQ1RFdI2B/TEV37EtRKOqVi1RfN0KX1ESSMkV1c/wiPAK1bTS80ByCyjnvoG42huvifSt/FI7zUzfA==",
    "sha512_from": "latest.yml",
    "size": 129721528
+  },
+  "0.1.65": {
+   "checked_at": "2026-12-20T17:20:35Z",
+   "checked_by": "0.10.0 (source checkout)",
+   "fits": true,
+   "issue": null,
+   "path": "questlog-setup-0.1.65.exe",
+   "problems": [],
+   "sha512": "EM0Qiyb+g9cWZ+wFuC0vl8kndOgd736A6H+IxqhP+G1fpAwxNnPHV5lebijqJ/hDW+LMbTMnwLb8qAa6NQsKWw==",
+   "sha512_from": "latest.yml",
+   "size": 130068640
   }
  }
 }
