@@ -17,6 +17,13 @@
  * gives its first icon the id kBaseIconId (2) + next_icon_id_ (starts at 1);
  * Questlog has one icon.
  *
+ * The change is asked of Questlog's own process first, through A2Qlinux's
+ * version.dll loaded there (bridge/focus_hook.c): GE-Proton keeps a
+ * program's tray icons inside that program's process, where a change from
+ * this process cannot reach them. Without an answer from there (a Questlog
+ * without that DLL) the change is asked of Wine's tray directly, which
+ * works where explorer.exe keeps the icons.
+ *
  * When the icon is not found, the message says what Wine holds instead:
  * whether its tray window (Shell_TrayWnd, which every Shell_NotifyIcon call
  * goes to) exists, and which icon ids each host window has. The ids are
@@ -51,6 +58,8 @@
 
 #define ICON_ID 3
 #define HIDE_TRAY_WAIT_MS 60000
+#define TRAY_EVENT L"Local\\a2qlinux-tray-%lu-%s"   /* as in focus_hook.c */
+#define TRAY_ANSWER_MS 3000
 #define PROBE_ICON_IDS 16      /* ids tried on a failure, to say which icons the host window has */
 
 struct search {
@@ -115,8 +124,50 @@ static int find(struct search *s, const WCHAR *class_name, int main_only)
     return s->count;
 }
 
+/* Ask Questlog's process, which owns `host`, to change its own icon:
+ * 1 done, 0 not found there, -1 nobody listening (no A2Qlinux version.dll), -2 no answer in time. */
+static int ask_questlog(HWND host, int hidden)
+{
+    WCHAR name[96];
+    DWORD pid = 0;
+    HANDLE request, answers[2];
+    int result;
+
+    GetWindowThreadProcessId(host, &pid);
+    wsprintfW(name, TRAY_EVENT, pid, hidden ? L"hide" : L"show");
+    if (!(request = OpenEventW(EVENT_MODIFY_STATE, FALSE, name)))
+        return -1;
+    wsprintfW(name, TRAY_EVENT, pid, L"done");
+    answers[0] = OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, FALSE, name);
+    wsprintfW(name, TRAY_EVENT, pid, L"failed");
+    answers[1] = OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, FALSE, name);
+    if (!answers[0] || !answers[1])
+        result = -1;
+    else {
+        /* An answer that came after an earlier request had stopped waiting must not count for this one. */
+        ResetEvent(answers[0]);
+        ResetEvent(answers[1]);
+        SetEvent(request);
+        DWORD which = WaitForMultipleObjects(2, answers, FALSE, TRAY_ANSWER_MS);
+        result = which == WAIT_OBJECT_0 ? 1 : which == WAIT_OBJECT_0 + 1 ? 0 : -2;
+    }
+    CloseHandle(request);
+    if (answers[0])
+        CloseHandle(answers[0]);
+    if (answers[1])
+        CloseHandle(answers[1]);
+    return result;
+}
+
+static const char *asked_outcome(int asked)
+{
+    return asked == 0 ? "not found there" : asked == -2 ? "no answer within 3 s"
+         : "A2Qlinux's version.dll not loaded in it";
+}
+
 static int set_tray_hidden(int hidden)
 {
+    int asked = -1;
     struct search s;
     DWORD waited = 0, limit = hidden ? HIDE_TRAY_WAIT_MS : 0;
     const char *command = hidden ? "hide-tray" : "show-tray";
@@ -125,6 +176,12 @@ static int set_tray_hidden(int hidden)
         find(&s, L"Electron_NotifyIconHostWindow", 0);
         for (int i = 0; i < s.count; i++) {
             NOTIFYICONDATAW data;
+            asked = ask_questlog(s.found[i], hidden);
+            if (asked == 1) {
+                printf("%s: Questlog's tray icon (window %p, id %d) %s, by Questlog's own process.\n", command,
+                       (void *)s.found[i], ICON_ID, hidden ? "hidden" : "shown again");
+                return 0;
+            }
             memset(&data, 0, sizeof(data));
             data.cbSize = sizeof(data);
             data.hWnd = s.found[i];
@@ -143,8 +200,11 @@ static int set_tray_hidden(int hidden)
         Sleep(500);
         waited += 500;
     }
-    printf("%s: Questlog's tray icon was not found within %lu s (%d icon host windows seen; Wine's tray window %s",
-           command, limit / 1000, s.count, FindWindowW(L"Shell_TrayWnd", NULL) ? "present" : "absent");
+    printf("%s: Questlog's tray icon was not found within %lu s (%d icon host windows seen", command, limit / 1000,
+           s.count);
+    if (s.count)
+        printf("; asked in Questlog's process: %s", asked_outcome(asked));
+    printf("; Wine's tray window %s", FindWindowW(L"Shell_TrayWnd", NULL) ? "present" : "absent");
     for (int i = 0; i < s.count; i++) {
         int any = 0;
         printf("; icon ids of window %p:", (void *)s.found[i]);

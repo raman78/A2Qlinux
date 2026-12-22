@@ -10,6 +10,10 @@ What changed for players, release by release. Technical details are in
   installed in a Steam library outside the home folder and outside `/mnt`,
   `/opt`, `/srv` and `/run/media` (for example `/game-secondary/SteamLibrary`).
   With 0.10.0 Questlog opened but the game never appeared.
+- Questlog's own tray icon no longer flashes in the tray at every start:
+  it stays hidden from the start, and only A2Qlinux's red Q shows. With
+  GE-Proton on KDE it was not hidden at all before, so both icons showed;
+  there KDE may still list it among its hidden tray icons.
 
 ### Added
 - When the game is already running and Questlog's folder is somewhere the

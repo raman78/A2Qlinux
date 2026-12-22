@@ -31,9 +31,21 @@
  * before the next exported function (Wine 9 to 11 and Proton have 48).
  *
  * Without the launcher (no connection) every answer is the real one. Lines in
- * Questlog's log (proton-stream/questlog.log) start with "[a2qlinux] focus". */
+ * Questlog's log (proton-stream/questlog.log) start with "[a2qlinux] focus".
+ *
+ * The same main process also hides or shows Questlog's own tray icon when
+ * questlog_ctl.exe asks (hide-tray, show-tray). The request has to be made
+ * from inside Questlog's process: GE-Proton keeps a program's tray icons in
+ * that program's own process (its StatusNotifierItem tray in win32u, used
+ * when the desktop has a StatusNotifierWatcher, as KDE does), so a change
+ * asked from another process finds no icon. Elsewhere explorer.exe keeps
+ * them, which answers a call from any process, this one included. The
+ * request is a pair of named events per process, TRAY_EVENT with the
+ * process id and "hide" or "show"; the answer is the event "done" or
+ * "failed" (docs/ARCHITECTURE.md §6.2). */
 #include <winsock2.h>
 #include <windows.h>
+#include <shellapi.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -41,6 +53,8 @@
 #define HOOK_SIGNATURE "a2qlinux focus hook"
 #define PATCH_BYTES 12
 #define RETRY_MS 2000
+#define TRAY_EVENT L"Local\\a2qlinux-tray-%lu-%s"   /* also in questlog_ctl.c */
+#define TRAY_ICON_ID 3                                /* Electron's first icon; also in questlog_ctl.c */
 
 static const char signature[] = HOOK_SIGNATURE;   /* the launcher recognises its own file by it */
 
@@ -234,6 +248,135 @@ static DWORD WINAPI follow_thread(void *arg)
     }
 }
 
+/* ---------------------------------------------------------------- Questlog's tray icon */
+
+struct hosts {
+    HWND found[8];
+    int count;
+};
+
+/* This process's Electron_NotifyIconHostWindow windows: the owners of its tray icons. */
+static BOOL CALLBACK own_host(HWND w, LPARAM param)
+{
+    struct hosts *h = (struct hosts *)param;
+    WCHAR class_name[64];
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid == GetCurrentProcessId() && h->count < 8 && GetClassNameW(w, class_name, 64)
+        && !wcscmp(class_name, L"Electron_NotifyIconHostWindow"))
+        h->found[h->count++] = w;
+    return TRUE;
+}
+
+/* shell32's Shell_NotifyIconW, looked up on first use, not imported: an import would load shell32 while
+ * version.dll itself is being loaded, early in Questlog's start. Two threads may look it up at once; both
+ * store the same address. */
+typedef BOOL (WINAPI *notify_icon_fn)(DWORD, NOTIFYICONDATAW *);
+static notify_icon_fn real_notify_icon;
+
+static notify_icon_fn notify_icon(void)
+{
+    if (!real_notify_icon) {
+        HMODULE shell32 = LoadLibraryW(L"shell32.dll");
+        real_notify_icon = shell32 ? (notify_icon_fn)(void *)GetProcAddress(shell32, "Shell_NotifyIconW") : NULL;
+    }
+    return real_notify_icon;
+}
+
+/* Questlog's Shell_NotifyIconW: an icon is added already hidden (NIS_HIDDEN), so it never shows; every
+ * other call goes through unchanged. show-tray still brings it back (NIM_MODIFY clears NIS_HIDDEN). */
+static BOOL WINAPI add_hidden(DWORD message, NOTIFYICONDATAW *nid)
+{
+    notify_icon_fn real = notify_icon();
+    if (!real)
+        return FALSE;
+    if (message == NIM_ADD && nid && nid->cbSize >= NOTIFYICONDATAW_V2_SIZE && nid->cbSize <= sizeof(NOTIFYICONDATAW)) {
+        NOTIFYICONDATAW copy;
+        memset(&copy, 0, sizeof(copy));
+        memcpy(&copy, nid, nid->cbSize);
+        copy.uFlags |= NIF_STATE;
+        copy.dwState |= NIS_HIDDEN;
+        copy.dwStateMask |= NIS_HIDDEN;
+        return real(message, &copy);
+    }
+    return real(message, nid);
+}
+
+/* Point Questlog.exe's delay-import slot for shell32!Shell_NotifyIconW at add_hidden. Electron loads shell32
+ * lazily, so the slot holds the delay-load stub until the first call; run before Questlog's own code, this
+ * replaces it, and the stub is never run for that function. Found by name, so a Questlog update that moves
+ * it does not matter; 0 when Questlog.exe has no such slot. */
+static int hide_icon_on_add(void)
+{
+    BYTE *base = (BYTE *)GetModuleHandleW(NULL);
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT];
+    if (!dir.VirtualAddress)
+        return 0;
+    for (IMAGE_DELAYLOAD_DESCRIPTOR *d = (void *)(base + dir.VirtualAddress); d->DllNameRVA; d++) {
+        if (!(d->Attributes.AllAttributes & 1) || lstrcmpiA((char *)(base + d->DllNameRVA), "shell32.dll"))
+            continue;                                   /* only RVA-based descriptors (all of today's) */
+        ULONGLONG *names = (ULONGLONG *)(base + d->ImportNameTableRVA);
+        ULONGLONG *slots = (ULONGLONG *)(base + d->ImportAddressTableRVA);
+        for (int i = 0; names[i]; i++) {
+            DWORD old;
+            if (IMAGE_SNAP_BY_ORDINAL64(names[i])
+                || strcmp((char *)((IMAGE_IMPORT_BY_NAME *)(base + (DWORD)names[i]))->Name, "Shell_NotifyIconW"))
+                continue;
+            if (!VirtualProtect(&slots[i], sizeof(slots[i]), PAGE_READWRITE, &old))
+                return 0;
+            slots[i] = (ULONGLONG)add_hidden;
+            VirtualProtect(&slots[i], sizeof(slots[i]), old, &old);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int set_own_tray_hidden(int hidden)
+{
+    struct hosts h = {{0}, 0};
+    EnumWindows(own_host, (LPARAM)&h);
+    for (int i = 0; i < h.count; i++) {
+        NOTIFYICONDATAW data;
+        memset(&data, 0, sizeof(data));
+        data.cbSize = sizeof(data);
+        data.hWnd = h.found[i];
+        data.uID = TRAY_ICON_ID;
+        data.uFlags = NIF_STATE;
+        data.dwState = hidden ? NIS_HIDDEN : 0;
+        data.dwStateMask = NIS_HIDDEN;
+        if (notify_icon()(NIM_MODIFY, &data))
+            return 1;
+    }
+    return 0;
+}
+
+static HANDLE tray_event(const WCHAR *what)
+{
+    WCHAR name[96];
+    wsprintfW(name, TRAY_EVENT, GetCurrentProcessId(), what);
+    return CreateEventW(NULL, FALSE, FALSE, name);
+}
+
+static DWORD WINAPI tray_thread(void *arg)
+{
+    HANDLE asked[2] = {tray_event(L"hide"), tray_event(L"show")};
+    HANDLE done = tray_event(L"done"), failed = tray_event(L"failed");
+    (void)arg;
+    if (!asked[0] || !asked[1] || !done || !failed || !notify_icon()) {
+        focus_log("could not create the tray-icon request events (error %lu); questlog_ctl.exe falls back to "
+                  "asking Wine's tray directly", GetLastError());
+        return 0;
+    }
+    for (;;) {
+        DWORD which = WaitForMultipleObjects(2, asked, FALSE, INFINITE);
+        if (which != WAIT_OBJECT_0 && which != WAIT_OBJECT_0 + 1)
+            return 0;
+        SetEvent(set_own_tray_hidden(which == WAIT_OBJECT_0) ? done : failed);
+    }
+}
+
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
 {
     (void)reserved;
@@ -246,6 +389,13 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
     }
     if (GetEnvironmentVariableA("QUESTLOG_PROTON_BRIDGE", NULL, 0) == 0 || strstr(GetCommandLineA(), "--type="))
         return TRUE;                       /* not A2Qlinux's Questlog, or not its main process */
+    if (hide_icon_on_add())
+        focus_log("Questlog's tray icon is added hidden; A2Qlinux's icon stands in for it");
+    else
+        focus_log("Questlog.exe has no delay-loaded Shell_NotifyIconW; its tray icon shows until it is hidden");
+    HANDLE tray = CreateThread(NULL, 0, tray_thread, NULL, 0, NULL);
+    if (tray)
+        CloseHandle(tray);
     if (replace_iconic()) {
         HANDLE thread = CreateThread(NULL, 0, follow_thread, NULL, 0, NULL);
         if (thread)

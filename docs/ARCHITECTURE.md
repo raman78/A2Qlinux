@@ -784,16 +784,61 @@ and a bare `news` removes it; §6.6, "Telling the player". The tray runs in its 
 session, so a Ctrl+C for the launcher does not reach it. It ends when its
 stdin closes.
 
-Questlog's own icon is hidden with `questlog_ctl.exe hide-tray`
-(`set_tray_hidden`): `Shell_NotifyIconW(NIM_MODIFY)` with
-`NIS_HIDDEN`, addressed by the icon's owner window (class
-`Electron_NotifyIconHostWindow`) and id 3 (`ICON_ID`). Electron gives its
-first icon `kBaseIconId` (2) + `next_icon_id_` (starts at 1) in
-`notify_icon_host.cc`. This hides that one icon only (I2). The prefix-wide
-`NoTrayItemsDisplay` policy was rejected because it would hide NotMeter's
-icon too. Electron's later `NIM_MODIFY` calls do not touch the hidden state.
-Only a full re-add (after `explorer.exe` restarts, `TaskbarCreated`) would
-show it again.
+Questlog's own icon never shows: it is added already hidden. A2Qlinux's
+`version.dll` in Questlog's main process (§6.12) points `Questlog.exe`'s
+delay-import slot for `shell32!Shell_NotifyIconW` at its own `add_hidden`
+(`hide_icon_on_add` in `bridge/focus_hook.c`), before any of Questlog's code
+runs. Electron loads `shell32` lazily, so until the first call that slot
+holds the delay-load stub; once replaced, the stub never runs for that
+function, and every call reaches `add_hidden`. It adds `NIF_STATE` with
+`NIS_HIDDEN` to `NIM_ADD` and passes every call on to the real function,
+looked up on first use. The slot is found by name in the delay-import
+table, so a Questlog update that moves it does not matter; without it the
+DLL logs "Questlog.exe has no delay-loaded Shell_NotifyIconW" and the icon
+shows until `hide-tray` hides it. Wine honours the state on add in both of
+its trays (below): `add_icon` in `programs/explorer/systray.c` ends in
+`modify_icon`, which hides an icon with `NIS_HIDDEN` before it is shown;
+GE-Proton's `sni_notify_icon` runs `NIM_ADD` through `update_icon`, so the
+item is published with status `Passive` from the start. A re-add after
+`explorer.exe` restarts (`TaskbarCreated`) goes through the same slot and
+stays hidden. Hiding the icon only after it appeared made it flash: shown
+when Questlog adds it, gone when `hide-tray` runs a few seconds later, and
+on KDE, whose tray shows Wine's XEmbed icons through a proxy, the proxy's
+item was replaced once more on the way (22 December 2026).
+
+`questlog_ctl.exe hide-tray` still runs after every start, as a check and
+for a Questlog without our DLL, and `show-tray` brings the icon back (I3):
+`Shell_NotifyIconW(NIM_MODIFY)` with or without `NIS_HIDDEN`, addressed by
+the icon's owner window (class `Electron_NotifyIconHostWindow`) and id 3
+(`ICON_ID`); `set_tray_hidden`. The call is made inside Questlog's main
+process too, by the same DLL (`tray_thread`, `set_own_tray_hidden`):
+`questlog_ctl.exe` finds the host window, takes its process id, and sets
+the named event `Local\a2qlinux-tray-<pid>-hide` (or `-show`); the DLL
+answers with `-done` or `-failed` (`ask_questlog`, 3 s; both are cleared
+before asking, so a late answer to an earlier request is not taken). Only
+when nothing listens there does `questlog_ctl.exe` make the call itself.
+
+From inside, because of where the icon lives. Upstream Wine and Proton
+CachyOS keep every program's icons in `explorer.exe`, which answers a call
+from any process. GE-Proton (11-6 and later; patch
+`em-fixups/0001-winewayland-add-SNI-tray-icons-and-native-context-me`)
+keeps them in the program's own process instead: when the desktop has a
+StatusNotifierWatcher (KDE, GNOME with the AppIndicator extension),
+`shell32` hands the icon to `sni_notify_icon` in that process's `win32u`,
+which publishes it over D-Bus itself and keeps its list there
+(`find_icon` in `win32u/sni.c`). A change asked from `questlog_ctl.exe`
+finds no icon in its own process's list, is passed to `explorer.exe`,
+which has none either, and fails; a player saw two icons on every start up
+to 0.10.0. There `NIS_HIDDEN` becomes the StatusNotifierItem status
+`Passive`, which a tray is meant to keep among its hidden icons (how KDE
+shows it was not looked at on screen), and it is kept across Electron's
+later changes (`update_icon` changes it only when `dwStateMask` holds
+`NIS_HIDDEN`; explorer's `modify_icon` likewise keeps the state unless
+`NIF_STATE` is given). Electron gives its first icon `kBaseIconId` (2) +
+`next_icon_id_` (starts at 1) in `notify_icon_host.cc`; Questlog creates
+one tray icon and never destroys it (`new Tray` in its `main.cjs`). This
+touches Questlog's icon only (I2). The prefix-wide `NoTrayItemsDisplay`
+policy was rejected because it would hide NotMeter's icon too.
 
 `hide_questlog_tray_icon` runs `hide-tray` only once Questlog's processes
 exist. Two launches starting together while no Wine
@@ -812,12 +857,37 @@ answers for an existing icon without changing it (`modify_icon` in
 `programs/explorer/systray.c`). Wine accepts a change only for an icon
 registered under that window and id, so "none" means Questlog's own add
 never reached Wine's tray, and another id means Electron numbered it
-differently. Added after a player's every start ended in "not found
-(1 icon host windows seen)", on KDE Plasma 6.8 and GE-Proton11-11 with the
-same Questlog that works here (22 December 2026, cause not known yet).
-Checked under `xvfb-run` in a throwaway prefix with a stand-in
-`Questlog.exe` holding a host window: icon id 5 was reported as "5", no
-icon as "none of 1-16", and id 3 was hidden as before.
+differently; "asked in Questlog's process" says whether our DLL answered
+and how. Under GE-Proton's tray the probe always says "none", since it runs
+outside Questlog's process.
+
+Checked on 22 December 2026 in throwaway prefixes with a stand-in
+`Questlog.exe` that imports `VERSION.dll`, holds a host window and adds
+icon 3. System Wine under `xvfb-run`: hidden and shown again by Questlog's
+process with our DLL, and by `questlog_ctl.exe` itself without it.
+GE-Proton11-6's Wine on KDE Plasma (the player's case), its item's status
+read over D-Bus: without our DLL the icon stayed `Active` and the line said
+"none of 1-16", as in the player's reports; with it the status became
+`Passive` and `Active` again on `show-tray`. With the DLL made to answer
+"failed", the icon stayed `Active` and the line said "not found there".
+Icon id 5 was reported as "5", no icon as "none of 1-16".
+Adding hidden, checked the same day on KDE Plasma with a stand-in that
+loads `shell32` lazily as `Questlog.exe` does, KDE's tray items read over
+D-Bus every 0.5 s: on system Wine (explorer and KDE's XEmbed proxy, as on
+Proton CachyOS) the icon appeared without our DLL and never with it, until
+`show-tray` brought it back; on GE-Proton11-6's Wine it was `Active`
+without our DLL and `Passive` from the start with it, `Active` after
+`show-tray`. With `NIS_HIDDEN` left out of `add_hidden`, the icon appeared
+at once.
+What still flickers at Questlog's start on KDE is Plasma's microphone
+indicator (`plasmashell_microphone`, registered and removed about ten
+times within two seconds, each for 30–40 ms; recorded the same day from
+the StatusNotifierWatcher's signals). Wine's `winepulse` opens a record
+stream on every PulseAudio source for a moment when a process first uses
+sound (`pulse_test_connect`, `pulse_probe_settings`), and Plasma shows the
+indicator for each. Questlog records nothing (no `getUserMedia` in its
+code); the only way to avoid the probe would be to take sound from it, so
+it is left alone.
 
 If the tray process ends by itself, or the launcher ends while Questlog runs
 (Ctrl+C, an error), the launcher runs `show-tray` so that Questlog can always
@@ -1653,7 +1723,13 @@ hiding one, and A2Qlinux takes that one.
    always for Questlog's own windows, it answers what `IsIconic` is
    defined as: `WS_MINIMIZE` in the window's style (`GetWindowLongW`). A
    thread holds the `focus` connection and reconnects every 2 s; while it
-   has none, the state is "in", the real answer.
+   has none, the state is "in", the real answer. In the same process, and
+   whether or not `IsIconic` could be replaced, it also makes Questlog add
+   its tray icon hidden (`hide_icon_on_add`, a delay-import slot pointed at
+   `add_hidden`), and a second thread hides and shows that icon when
+   `questlog_ctl.exe` asks (§6.2). `Shell_NotifyIconW` is looked up on
+   first use, so `version.dll` imports nothing from `shell32` while it is
+   being loaded.
 4. Questlog takes the game for minimized and hides its overlays by its
    own logic; once a Wine window is active again it shows them, also by
    its own logic. Nothing is minimized in fact: the game, Wine and the
@@ -1803,7 +1879,7 @@ skip the hiding while the main window is topmost or above the game.
 | "Refused a connection … from an older A2Qlinux wpcap.dll" | a Questlog still running with the DLL of an older A2Qlinux | quit Questlog and start it through A2Qlinux |
 | Steam "launching" forever while Questlog runs | Proton waiting for an idle prefix (§5.1) | `steam_launch.log`; set the launch option |
 | click in the game activates Questlog | §6.1; guard not running | `questlog.log`, `[a2qlinux]` lines |
-| two Questlog tray icons, or `hide-tray: … not found` | `hide-tray` failed | status window, `Questlog control:` lines: whether Wine's tray window exists and which icon ids Questlog's host window has (§6.2) |
+| two Questlog tray icons, or `hide-tray: … not found` | `hide-tray` failed; up to 0.10.0 always on GE-Proton with KDE's tray, whose icons live in Questlog's own process (§6.2) | status window, `Questlog control:` lines: what Questlog's process answered, whether Wine's tray window exists, which icon ids the host window has (§6.2) |
 | "Aion 2's traffic can't be read" before logging in | §7.3, harmless | — |
 | "A2Qlinux is already running in another window" | second launcher refused (I1) | use the running one |
 | "Questlog is already running in the game prefix without the capture bridge" | Questlog started outside A2Qlinux | quit it from its own tray icon |
