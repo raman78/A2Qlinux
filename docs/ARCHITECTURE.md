@@ -78,7 +78,7 @@ open a status window (§12 "Shown version", §9.1).
 | `a2qlinux/setup_desktop.py` (`a2qlinux-setup`) | Linux, by hand; `refresh_entries` on every `a2qlinux` start | dependency, capture and tray checks with the commands that fix them (§14); first Questlog installation (§6.6); menu entry, icon (§12, "Name and icon"); keeps the menu entry (and an existing desktop shortcut) running this installation's `a2qlinux`, with the current name and icon |
 | `a2qlinux/diagnose.py` | Linux, `a2qlinux --diagnose [--report]` by hand | read-only diagnosis, and a problem report the user can file as a GitHub issue (§9.1) |
 | `a2qlinux/bin/wpcap.dll` (from `bridge/wpcap_bridge.c`) | prefix, in Questlog's NodeService process | libpcap stand-in; window-order guard |
-| `a2qlinux/bin/version.dll` (from `bridge/focus_hook.c`), copied beside `Questlog.exe` | prefix, in Questlog's processes; acts in its main process only | passes `version.dll`'s functions to Wine's; answers Questlog's `IsIconic` about the game's window with yes while a non-Wine window is active, so Questlog hides its overlays (§6.12) |
+| `a2qlinux/bin/version.dll` (from `bridge/focus_hook.c`), copied beside `Questlog.exe` | prefix, in Questlog's processes; acts in its main process only | passes `version.dll`'s functions to Wine's; answers Questlog's `IsIconic` about the game's window with yes while a non-Wine window is active, so Questlog hides its overlays (§6.12); makes Questlog add its tray icon hidden, and hides or shows it for `questlog_ctl.exe` (§6.2) |
 | `a2qlinux/bin/questlog_ctl.exe` (from `bridge/questlog_ctl.c`) | prefix, started per command | hides/shows Questlog's tray icon, closes its window, ends its session |
 
 ## 3. Invariants
@@ -2245,8 +2245,8 @@ For comparison, a healthy Questlog with the game running (13 November
 ## 10. What Questlog updates can break
 
 A2Qlinux depends on these properties of Questlog. `compatibility_problems`
-in `a2qlinux/update.py` checks all of them except the link types before an
-automatic update
+in `a2qlinux/update.py` checks all of them except the link types and the
+delay-loaded tray function before an automatic update
 (§6.6); for a manual update, check them by hand (`docs/UPDATING.md`,
 "Updating by hand"):
 
@@ -2258,6 +2258,7 @@ automatic update
 | Electron 44.5.1 or 44.11.3 (`KNOWN_ELECTRON`): tray icon id 3, `WM_ENDSESSION` ending the process | `questlog_ctl.exe` | `grep -aoE 'Electron/[0-9.]+' Questlog.exe`; for another version read `notify_icon_host.cc` and `native_window_views_win.cc` |
 | `second-instance` shows the window | §6.3 | ``grep -oE 'on\(["`]second-instance["`],.{0,60}' main.cjs``: the handler is the window's `show` itself (`m.show`), or since 0.1.56 a function that calls it first, `(e,t)=>{h.show(),h.openLink(t)}`; `openLink` follows a `questlog://` link among the arguments, which the second start never passes. Since 0.1.54 the bundler writes strings in backticks |
 | overlay windows non-activatable (`focusable: false`) | §6.1 | `grep -c 'focusable:!1' main.cjs` |
+| `Questlog.exe` delay-loads `SHELL32.dll!Shell_NotifyIconW` | `hide_icon_on_add` in `version.dll` (§6.2) | `winedump -j delayimport Questlog.exe \| grep Shell_NotifyIconW`; not checked before an update, since without it the icon only shows for the few seconds until `hide-tray`, and Questlog's log says "Questlog.exe has no delay-loaded Shell_NotifyIconW" |
 | `resources/icon.png` in `app.asar`: a white Q on a dark tile | `a2qlinux_icon` (§12) | rerun `a2qlinux-setup` and look at `~/.local/share/icons/a2qlinux.png` |
 
 **Electron 44.11.3** (Questlog 0.1.58, 28 November 2026) was added after
