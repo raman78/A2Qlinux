@@ -3,26 +3,26 @@
 What changed for players, release by release. Technical details are in
 `docs/ARCHITECTURE.md`.
 
-## [Unreleased]
+## [0.11.0] — 2026-12-22
+
+### Added
+- When the game is already running and Questlog's folder is somewhere the
+  game's Steam container does not see (outside the home folder, `/mnt`,
+  `/opt`, `/srv`, `/run/media` and the Steam libraries), A2Qlinux says so
+  and what to do, instead of starting a Questlog that cannot work.
+  `a2qlinux-setup` and `a2qlinux --diagnose` note such a folder too.
+- The guides say that only AION 2 from Steam is supported; other launchers
+  (PURPLE, Lutris, Heroic) are not yet.
 
 ### Fixed
 - AION 2 starts again from Steam while Questlog runs when the game is
   installed in a Steam library outside the home folder and outside `/mnt`,
   `/opt`, `/srv` and `/run/media` (for example `/game-secondary/SteamLibrary`).
   With 0.10.0 Questlog opened but the game never appeared.
-- Questlog's own tray icon no longer flashes in the tray at every start:
-  it stays hidden from the start, and only A2Qlinux's red Q shows. With
-  GE-Proton on KDE it was not hidden at all before, so both icons showed;
-  there KDE may still list it among its hidden tray icons.
-
-### Added
-- When the game is already running and Questlog's folder is somewhere the
-  game's Steam container does not see (outside your home folder, `/mnt`,
-  `/opt`, `/srv`, `/run/media` and your Steam libraries), A2Qlinux now says
-  so and what to do, instead of starting a Questlog that cannot work.
-  `a2qlinux-setup` and `a2qlinux --diagnose` note such a folder too.
-- The guides now say that only AION 2 from Steam is supported; other
-  launchers (PURPLE, Lutris, Heroic) are not yet.
+- Questlog's own tray icon no longer flashes at every start: it stays
+  hidden from the start, and only A2Qlinux's red Q shows. With GE-Proton on
+  KDE it was not hidden at all, so both icons showed; there KDE may still
+  list it among its hidden tray icons.
 
 ## [0.10.0] — 2026-12-17
 
