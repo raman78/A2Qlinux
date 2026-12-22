@@ -20,9 +20,14 @@ game (its install-script evaluator, for one):
   brought up the Wine session keeps it for the game until the session ends.
 - The container shows the host's home, /mnt, /opt, /srv, /tmp and /run/media,
   but not other top-level folders (a /games, say). The folders a command
-  needs - the prefix, the Proton, the program's own - are shared with it by
-  name (PRESSURE_VESSEL_FILESYSTEMS_RW), except those under /usr, which the
-  container reserves and which it shows anyway where Steam's Protons live.
+  needs are shared with it by name (PRESSURE_VESSEL_FILESYSTEMS_RW), except
+  those under /usr, which the container reserves and which it shows anyway
+  where Steam's Protons live: the prefix, the Proton, the program's own, and
+  every Steam installation and library folder. The libraries because a
+  container that brings up the Wine session also holds its wineserver, and
+  the wineserver opens files for every program in the session: the game
+  joining Questlog's session could not start its AION2.exe from a library
+  the wineserver's container did not show.
 
 `runinprefix` sets up Proton's environment but leaves out the DLL overrides
 that Proton computes only while preparing the prefix, among them DXVK's. The
@@ -216,6 +221,7 @@ class Wine:
         self.folder = None
         self.runtime = None
         self.shipped = set()
+        self.libraries = []
         self._told = None
 
     def choose(self, game_folder=None):
@@ -239,6 +245,7 @@ class Wine:
         if folder != self.folder:
             self.shipped = shipped_dlls(folder)
         self.folder, self.runtime = folder, runtime
+        self.libraries = libraries(self.roots)
         if self._told != (folder, how):
             self._told = (folder, how)
             where = f"in {runtime.name}" if runtime else "without a runtime container (the Proton asks for none)"
@@ -275,7 +282,7 @@ class Wine:
         env["WINEDLLOVERRIDES"] = merge_overrides(env.get("WINEDLLOVERRIDES"), overrides, self.shipped)
         if self.runtime is not None:
             shared = [p for p in (env.get(SHARED_VARIABLE) or "").split(":") if p]
-            for folder in [self.prefix.parent, self.folder, *share]:
+            for folder in [self.prefix.parent, self.folder, *self.libraries, *share]:
                 folder = str(folder)
                 if folder not in shared and not (folder == "/usr" or folder.startswith("/usr/")):
                     shared.append(folder)

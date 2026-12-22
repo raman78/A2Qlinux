@@ -559,11 +559,24 @@ helper beside a game (its install-script evaluator, `console_log.txt`):
   development machine was missing inside it (protontricks had shared every
   top-level folder). The folders a command needs are therefore named to
   it in `PRESSURE_VESSEL_FILESYSTEMS_RW`, after any the player set: the
-  compatdata folder, the Proton's folder, and the program's own (Questlog's
-  folder, which holds `proton-stream/questlog.exit`; `questlog_ctl.exe`'s).
+  compatdata folder, the Proton's folder, every Steam installation and
+  library folder (`libraries`), and the program's own (Questlog's folder,
+  which holds `proton-stream/questlog.exit`; `questlog_ctl.exe`'s).
   Folders under `/usr` are left out: the container reserves `/usr` and
   warns about them, and showed a Proton in `/usr/share/steam` anyway.
   Checked with a `/games` folder: listed and writable inside once named.
+- The libraries are shared because Questlog's container holds the session's
+  `wineserver`, and the `wineserver` opens files for every program in the
+  session: a program that sees a file from its own container still cannot
+  open it when the `wineserver`'s container does not show it. 0.10.0 shared
+  only the compatdata folder; a player whose library was
+  `/game-secondary/SteamLibrary` got Questlog, but the game did not start:
+  Proton's log ended in `Failed to create process "S:\steamapps\common\AION2\…\AION2.exe"`
+  (21 December 2026). Reproduced in a throwaway prefix with a stand-in
+  Questlog started by `launch_questlog` and a stand-in game started the way
+  Steam starts it, in a container that showed `/backup`: the game read 0 of
+  3214 bytes of a file there while Questlog's container did not show
+  `/backup`, and all of them once it did.
 - `runinprefix` leaves out the DLL overrides Proton computes only while
   preparing the prefix (`setup_prefix` in the `proton` script), among them
   the ones that make Wine load the DXVK copies in `system32`. The same
@@ -1724,6 +1737,7 @@ skip the hiding while the main window is topmost or above the game.
 | Symptom | Cause | Where to look |
 |---|---|---|
 | "Questlog has exited (code 1)" half a second after every start; `questlog.log` ends in protontricks' `FileNotFoundError: …/appcache/appinfo.vdf` (A2Qlinux 0.8.1 and earlier) | protontricks looked up the game's Proton in Steam's app info cache, which Steam split in December 2026 (§5.3) | update A2Qlinux |
+| Questlog starts, the game does not; Proton's log (`PROTON_LOG=1`) ends in `Failed to create process "S:\…\AION2.exe"` (A2Qlinux 0.10.0) | the game's library is in a folder Questlog's runtime container did not show, and the session's `wineserver` runs there (§5.3) | update A2Qlinux |
 | the launcher ends at once with "Could not tell which Proton runs AION 2: …" or "… runs in Steam Linux Runtime app …, which was not found …" | no Proton has run the game yet, the one that did was removed, or its runtime is not installed (§5.3) | the message says what was looked at; start the game once from Steam |
 | Questlog quits at once, "GPU process isn't usable" | Chromium's sandbox inside Steam's container (§7.1) | `questlog.log` |
 | "Questlog hung at its start: … Ending it and starting it again." | Wine's start of Questlog's first process hung (§6.9) | none; "stuck process" names the copy that hung |

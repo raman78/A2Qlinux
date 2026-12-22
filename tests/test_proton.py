@@ -231,8 +231,10 @@ class ProtonTest(unittest.TestCase):
         wine.choose()
         env = wine.environment({proton.SHARED_VARIABLE: "/players/own"},
                                share=[Path("/games/Questlog"), Path("/usr/share/steam/x")])
+        # The libraries too: the session's wineserver opens the game's files from the container that started it.
         self.assertEqual(env[proton.SHARED_VARIABLE].split(":"),
-                         ["/players/own", str(self.compat), str(folder), "/games/Questlog"])
+                         ["/players/own", str(self.compat), str(folder), str(self.steam), str(self.games),
+                          "/games/Questlog"])
 
     def test_without_a_container_nothing_is_shared(self):
         folder = self.make_proton("p", runtime=None)

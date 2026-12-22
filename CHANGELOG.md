@@ -3,6 +3,14 @@
 What changed for players, release by release. Technical details are in
 `docs/ARCHITECTURE.md`.
 
+## [Unreleased]
+
+### Fixed
+- AION 2 starts again from Steam while Questlog runs when the game is
+  installed in a Steam library outside the home folder and outside `/mnt`,
+  `/opt`, `/srv` and `/run/media` (for example `/game-secondary/SteamLibrary`).
+  With 0.10.0 Questlog opened but the game never appeared.
+
 ## [0.10.0] — 2026-12-17
 
 ### Changed
