@@ -540,7 +540,6 @@ class SessionSeesTest(unittest.TestCase):
         (self.root / "home" / "u" / "Questlog").mkdir(parents=True)
 
     def tearDown(self):
-        self.root.chmod(0o755)
         self.tmp.cleanup()
 
     def hidden(self, *paths, pid=4242):
@@ -553,10 +552,11 @@ class SessionSeesTest(unittest.TestCase):
         self.assertEqual(self.hidden("/games/Questlog", pid=None), [])
 
     def test_an_unreadable_view_is_unknown_and_said(self):
-        self.root.chmod(0)
-        self.assertIsNone(self.hidden("/games/Questlog"))
+        # A pid whose root cannot be opened; a missing one, since root (as in CI) reads past any mode bits.
+        (self.proc / "4343").mkdir()
+        self.assertIsNone(self.hidden("/games/Questlog", pid=4343))
         said = []
-        q.require_session_sees(Path("/pfx"), [Path("/games/Questlog")], lambda prefix: 4242, self.proc,
+        q.require_session_sees(Path("/pfx"), [Path("/games/Questlog")], lambda prefix: 4343, self.proc,
                                log=said.append)
         self.assertEqual(len(said), 1)
 
