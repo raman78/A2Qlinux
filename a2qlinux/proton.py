@@ -64,6 +64,9 @@ DXVK_OVERRIDES = {
 GAME_VARIABLES = ("SteamAppId", "SteamGameId", "STEAM_COMPAT_APP_ID")
 ENTRY_POINT = "_v2-entry-point"
 SHARED_VARIABLE = "PRESSURE_VESSEL_FILESYSTEMS_RW"   # host folders the runtime container is to show
+# What the container Steam starts the game in shows of the host, besides the user's home and Steam's
+# libraries (Steam Linux Runtime 4, read from the game's own processes on 22 December 2026).
+GAME_CONTAINER_SHOWS = ("/mnt", "/opt", "/srv", "/run/media", "/tmp")
 
 
 def folder_from_command(command):
@@ -158,6 +161,24 @@ def runtime_folder(appid, library_folders):
             if (folder / ENTRY_POINT).is_file():
                 return folder
     return None
+
+
+def hidden_from_game(paths, roots, home=None):
+    """Those of `paths` that the container Steam starts the game in would not show.
+
+    When the game starts first, its container holds the Wine session's
+    wineserver, which opens every file of the session: a Questlog whose
+    folder that container does not show cannot join. Symbolic links are
+    followed, as the wineserver follows them.
+    """
+    shown = [Path(home or Path.home()).resolve(), *map(Path, GAME_CONTAINER_SHOWS),
+             *(library.resolve() for library in libraries(roots))]
+    hidden = []
+    for path in paths:
+        real = Path(path).resolve()
+        if not any(real == folder or folder in real.parents for folder in shown):
+            hidden.append(Path(path))
+    return hidden
 
 
 def choose(prefix, game_folder=None):

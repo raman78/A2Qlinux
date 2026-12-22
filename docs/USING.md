@@ -104,7 +104,7 @@ are read when A2Qlinux starts.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `questlog_dir` | `"~/Games/Questlog"` | folder with Questlog |
+| `questlog_dir` | `"~/Games/Questlog"` | folder with Questlog; keep it inside your home folder, `/mnt`, `/opt`, `/srv`, `/run/media` or a Steam library, or Questlog cannot join a game that is already running ([INSTALL.md](INSTALL.md)) |
 | `interface` | `""` | network interfaces to listen on: a name such as `"eth0"`, or a list such as `["eth0", "wg0"]`; empty: all of them, and Questlog follows the game on whichever it uses |
 | `after_game` | `"keep"` | after the game: `"keep"` keeps Questlog open, `"close"` closes it |
 | `after_game_delay` | `15` | with `"close"`: seconds after the game before Questlog closes; at least 10.5, so that Questlog has saved |

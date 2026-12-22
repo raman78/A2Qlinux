@@ -437,6 +437,18 @@ def launch_option_step(steam_command, accounts=None, say=print):
     return problems
 
 
+def location_step(questlog_dir, roots=None, say=print):
+    """Say whether Questlog can join a game started first, as a2qlinux --diagnose judges it; problems found."""
+    from .diagnose import NOTE, PROBLEM, location_lines
+    from .launcher import CTL, steam_roots
+    lines = location_lines({"Questlog's folder": questlog_dir, "A2Qlinux's Windows parts": CTL.parent},
+                           steam_roots() if roots is None else roots)
+    for level, text in lines:
+        if level == NOTE:
+            say(f"Note: {text}.")
+    return [text for level, text in lines if level == PROBLEM]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--questlog-dir", type=Path,
@@ -543,6 +555,7 @@ def main():
         print(f"Note: {folders_problem}.", file=sys.stderr)
 
     problems += launch_option_step(command("a2qlinux-steam"))
+    problems += location_step(questlog_dir)
 
     if problems:
         print("\nNot ready yet. Fix these, then run a2qlinux-setup again:", file=sys.stderr)

@@ -239,6 +239,24 @@ class ProtonLineTest(unittest.TestCase):
         self.assertEqual(self.line("")[0], d.NOTE)
 
 
+class LocationLinesTest(unittest.TestCase):
+    """Folders judged against the game's container: home, the fixed host folders, Steam's libraries."""
+
+    def test_levels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp) / "Steam"
+            (steam / "steamapps").mkdir(parents=True)
+            (steam / "steamapps" / "libraryfolders.vdf").write_text(
+                '"libraryfolders" { "0" { "path" "/game-secondary/SteamLibrary" } }')
+            lines = d.location_lines({"home": "/home/u/Games/Questlog",
+                                      "library": "/game-secondary/SteamLibrary/Questlog",
+                                      "elsewhere": "/games/Questlog", "usr": "/usr/lib/a2qlinux/bin"},
+                                     [steam], home="/home/u")
+        self.assertEqual([level for level, _ in lines], [d.OK, d.OK, d.NOTE, d.PROBLEM])
+        self.assertIn("before the game", lines[2][1])
+        self.assertIn("/usr", lines[3][1])
+
+
 class GpuLinesTest(unittest.TestCase):
     """Cards from a stand-in /sys and /proc, names from a stand-in pci.ids."""
 

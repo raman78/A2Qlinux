@@ -409,6 +409,33 @@ def proton_line(prefix, roots, host_root="/"):
     return OK, text + f"; Questlog runs on it in {runtime.name}"
 
 
+def location_lines(folders, roots, home=None):
+    """Whether Questlog can join a Wine session the game started, judged by where `folders` lie.
+
+    `folders` maps a label to a folder: Questlog's, and the one holding
+    A2Qlinux's Windows parts. A session the game starts first runs in Steam's
+    container for the game, which shows only some host folders
+    (a2qlinux.proton.GAME_CONTAINER_SHOWS); A2Qlinux started first shares
+    them itself. Under /usr a runtime container shows its own files instead
+    of the host's, so there nothing can work.
+    """
+    from .proton import GAME_CONTAINER_SHOWS, hidden_from_game
+    lines = []
+    for label, folder in folders.items():
+        real = Path(folder).resolve()
+        if real == Path("/usr") or Path("/usr") in real.parents:
+            lines.append((PROBLEM, f"{label}: {folder} is under /usr, which Proton's runtime container replaces "
+                                   "with its own; install as docs/INSTALL.md describes"))
+        elif hidden_from_game([folder], roots, home):
+            lines.append((NOTE, f"{label}: {folder} is outside what Steam's container for the game shows (your "
+                                f"home, {', '.join(GAME_CONTAINER_SHOWS)}, Steam's libraries); Questlog runs only "
+                                "when A2Qlinux starts before the game (the Steam launch option does that), "
+                                "not with a game already running"))
+        else:
+            lines.append((OK, f"{label}: {folder}, which Steam's container for the game shows"))
+    return lines
+
+
 def check_setup(results):
     from . import setup_desktop as setup
     info = setup.os_release()
@@ -442,6 +469,8 @@ def check_steam(results, appid, qdir):
         prefix = launcher.game_prefix(appid, roots)
         results.append((OK, f"Game prefix: {prefix}"))
         results.append(proton_line(prefix, roots))
+        results += location_lines({"Questlog's folder": qdir, "A2Qlinux's Windows parts": launcher.CTL.parent},
+                                  roots)
         results.append(wine_dpi_line(prefix))
         results += environment_lines()
         dll = prefix / "drive_c" / "windows" / "system32" / "Npcap" / "wpcap.dll"

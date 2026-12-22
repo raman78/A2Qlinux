@@ -17,6 +17,12 @@
  * gives its first icon the id kBaseIconId (2) + next_icon_id_ (starts at 1);
  * Questlog has one icon.
  *
+ * When the icon is not found, the message says what Wine holds instead:
+ * whether its tray window (Shell_TrayWnd, which every Shell_NotifyIcon call
+ * goes to) exists, and which icon ids each host window has. The ids are
+ * found with NIM_MODIFY carrying no flags, which Wine's explorer.exe answers
+ * for an existing icon without changing it (programs/explorer/systray.c).
+ *
  * end-session is what Windows sends at log-off: WM_QUERYENDSESSION, then
  * WM_ENDSESSION. Questlog lets its window close on it, and Electron then ends
  * the browser process at once, without its normal quit. the launcher
@@ -45,6 +51,7 @@
 
 #define ICON_ID 3
 #define HIDE_TRAY_WAIT_MS 60000
+#define PROBE_ICON_IDS 16      /* ids tried on a failure, to say which icons the host window has */
 
 struct search {
     const WCHAR *class_name;   /* NULL: any class */
@@ -136,8 +143,26 @@ static int set_tray_hidden(int hidden)
         Sleep(500);
         waited += 500;
     }
-    printf("%s: Questlog's tray icon was not found within %lu s (%d icon host windows seen).\n",
-           command, limit / 1000, s.count);
+    printf("%s: Questlog's tray icon was not found within %lu s (%d icon host windows seen; Wine's tray window %s",
+           command, limit / 1000, s.count, FindWindowW(L"Shell_TrayWnd", NULL) ? "present" : "absent");
+    for (int i = 0; i < s.count; i++) {
+        int any = 0;
+        printf("; icon ids of window %p:", (void *)s.found[i]);
+        for (UINT id = 1; id <= PROBE_ICON_IDS; id++) {
+            NOTIFYICONDATAW data;
+            memset(&data, 0, sizeof(data));
+            data.cbSize = sizeof(data);
+            data.hWnd = s.found[i];
+            data.uID = id;
+            if (Shell_NotifyIconW(NIM_MODIFY, &data)) {
+                printf(" %u", id);
+                any = 1;
+            }
+        }
+        if (!any)
+            printf(" none of 1-%d", PROBE_ICON_IDS);
+    }
+    printf(").\n");
     return 1;
 }
 

@@ -47,7 +47,9 @@ whatever your desktop has). Copy each one whole.
 - **AION 2 from Steam, started at least once**, so that its Proton
   environment (the "prefix", the folder where a Windows game keeps its
   Windows files) exists. Set the game to **borderless window** mode, or
-  Questlog's overlays end up under it.
+  Questlog's overlays end up under it. Only the Steam version is
+  supported for now; AION 2 installed through another launcher (PURPLE,
+  Lutris, Heroic) is not.
 - **Steam from your distribution's packages or from Valve's website.**
   Steam installed from Flatpak does not work: it runs in a sandbox that
   cannot see A2Qlinux, so its launch option cannot start it. Steam from
@@ -200,7 +202,17 @@ a2qlinux-setup --questlog-dir <folder>
 
 The setup writes that folder into A2Qlinux's settings file (only that line;
 your other settings stay), so the menu entry, the Steam launch option and
-every later run of the setup use it; you do not give it again. Then:
+every later run of the setup use it; you do not give it again.
+
+Pick a folder inside your home folder, under `/mnt`, `/opt`, `/srv` or
+`/run/media`, or inside one of your Steam libraries. Steam runs the game in
+a sealed-off container that sees only those places. A Questlog elsewhere
+(say `/games/Questlog`) works only when A2Qlinux starts before the game,
+which the Steam launch option always does; with the game already running,
+A2Qlinux stops and says so. The setup notes it when your folder is one of
+these.
+
+Then:
 
 | What is in the folder | What the setup does |
 |---|---|

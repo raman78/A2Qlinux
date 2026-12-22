@@ -577,6 +577,36 @@ helper beside a game (its install-script evaluator, `console_log.txt`):
   Steam starts it, in a container that showed `/backup`: the game read 0 of
   3214 bytes of a file there while Questlog's container did not show
   `/backup`, and all of them once it did.
+- The other way round, a game started first (without the launch option,
+  §5.2) holds the session in Steam's container for the game, which A2Qlinux
+  does not change: it shows the host's home, `/mnt`, `/opt`, `/srv`,
+  `/run/media`, `/tmp` and Steam's libraries, and nothing else (read from
+  the game's own processes, `/proc/<pid>/root`, on Steam Linux Runtime 4,
+  22 December 2026). A Questlog folder elsewhere, such as `/games/Questlog`,
+  then cannot join, by the same mechanism as the game above. Two checks
+  cover it:
+  - Before every start of Questlog the launcher looks at the session that
+    is already running (`require_session_sees`): it finds the prefix's
+    `wineserver` (`session_wineserver`) and tests Questlog's folder and
+    `questlog_ctl.exe`'s through that process's view of the file system,
+    `/proc/<wineserver>/root` (`hidden_from_session`). A folder missing
+    there stops the launcher with what to do: move Questlog under one of
+    the folders shown (`questlog_dir`, §13), or start A2Qlinux before the
+    game. No session lets the start go ahead as before; so does a view that
+    cannot be read, with a line in the status window saying the check was
+    skipped. A session A2Qlinux started itself shows its folders
+    by construction, so the check only ever stops a game-first start.
+  - `a2qlinux-setup` and `--diagnose` judge the same folders by the rule
+    alone, without a running game (`hidden_from_game` with
+    `GAME_CONTAINER_SHOWS`, `location_lines` in `diagnose`): a folder
+    outside it is a note, since it works whenever A2Qlinux starts first,
+    which the launch option guarantees; a folder under `/usr` is a problem,
+    since any runtime container shows its own `/usr` there instead of the
+    host's. Symbolic links are followed, as the `wineserver` follows them.
+
+  Making the game's container show Questlog's folder (Steam's
+  `STEAM_COMPAT_MOUNTS`, which the launch option could set) would change
+  how the game itself is started, and is not done.
 - `runinprefix` leaves out the DLL overrides Proton computes only while
   preparing the prefix (`setup_prefix` in the `proton` script), among them
   the ones that make Wine load the DXVK copies in `system32`. The same
@@ -771,6 +801,23 @@ session is up can bring up two separate sessions, and `questlog_ctl.exe`
 would then look for the icon where Questlog does not run. That happened once,
 before this ordering was added. `hide-tray` itself waits up to 60 s
 (`HIDE_TRAY_WAIT_MS`) for the icon to be added.
+
+When it is not found, the `Questlog control:` line says what Wine holds
+instead, so a problem report shows the cause: how many host windows were
+seen, whether Wine's tray window `Shell_TrayWnd` exists (every
+`Shell_NotifyIcon` call goes to it; without it no program has an icon), and
+which icon ids 1–16 (`PROBE_ICON_IDS`) each host window has. The ids are
+found with `NIM_MODIFY` carrying no flags, which Wine's `explorer.exe`
+answers for an existing icon without changing it (`modify_icon` in
+`programs/explorer/systray.c`). Wine accepts a change only for an icon
+registered under that window and id, so "none" means Questlog's own add
+never reached Wine's tray, and another id means Electron numbered it
+differently. Added after a player's every start ended in "not found
+(1 icon host windows seen)", on KDE Plasma 6.8 and GE-Proton11-11 with the
+same Questlog that works here (22 December 2026, cause not known yet).
+Checked under `xvfb-run` in a throwaway prefix with a stand-in
+`Questlog.exe` holding a host window: icon id 5 was reported as "5", no
+icon as "none of 1-16", and id 3 was hidden as before.
 
 If the tray process ends by itself, or the launcher ends while Questlog runs
 (Ctrl+C, an error), the launcher runs `show-tray` so that Questlog can always
@@ -1738,6 +1785,7 @@ skip the hiding while the main window is topmost or above the game.
 |---|---|---|
 | "Questlog has exited (code 1)" half a second after every start; `questlog.log` ends in protontricks' `FileNotFoundError: …/appcache/appinfo.vdf` (A2Qlinux 0.8.1 and earlier) | protontricks looked up the game's Proton in Steam's app info cache, which Steam split in December 2026 (§5.3) | update A2Qlinux |
 | Questlog starts, the game does not; Proton's log (`PROTON_LOG=1`) ends in `Failed to create process "S:\…\AION2.exe"` (A2Qlinux 0.10.0) | the game's library is in a folder Questlog's runtime container did not show, and the session's `wineserver` runs there (§5.3) | update A2Qlinux |
+| "AION 2's Wine session was started by the game, and the container Steam runs it in does not show …" | the game started first, and Questlog's folder (or `questlog_ctl.exe`'s) lies outside what Steam's container for the game shows (§5.3, `require_session_sees`) | move Questlog under home, `/mnt`, `/opt`, `/srv`, `/run/media` or a Steam library (`questlog_dir`, then `a2qlinux-setup`), or start A2Qlinux before the game |
 | the launcher ends at once with "Could not tell which Proton runs AION 2: …" or "… runs in Steam Linux Runtime app …, which was not found …" | no Proton has run the game yet, the one that did was removed, or its runtime is not installed (§5.3) | the message says what was looked at; start the game once from Steam |
 | Questlog quits at once, "GPU process isn't usable" | Chromium's sandbox inside Steam's container (§7.1) | `questlog.log` |
 | "Questlog hung at its start: … Ending it and starting it again." | Wine's start of Questlog's first process hung (§6.9) | none; "stuck process" names the copy that hung |
@@ -1755,7 +1803,7 @@ skip the hiding while the main window is topmost or above the game.
 | "Refused a connection … from an older A2Qlinux wpcap.dll" | a Questlog still running with the DLL of an older A2Qlinux | quit Questlog and start it through A2Qlinux |
 | Steam "launching" forever while Questlog runs | Proton waiting for an idle prefix (§5.1) | `steam_launch.log`; set the launch option |
 | click in the game activates Questlog | §6.1; guard not running | `questlog.log`, `[a2qlinux]` lines |
-| two Questlog tray icons | `hide-tray` failed | status window, `Questlog control:` lines |
+| two Questlog tray icons, or `hide-tray: … not found` | `hide-tray` failed | status window, `Questlog control:` lines: whether Wine's tray window exists and which icon ids Questlog's host window has (§6.2) |
 | "Aion 2's traffic can't be read" before logging in | §7.3, harmless | — |
 | "A2Qlinux is already running in another window" | second launcher refused (I1) | use the running one |
 | "Questlog is already running in the game prefix without the capture bridge" | Questlog started outside A2Qlinux | quit it from its own tray icon |
@@ -1770,7 +1818,7 @@ skip the hiding while the main window is topmost or above the game.
 | "Questlog X does not fit this A2Qlinux yet …" (notification) | a check of §10 failed | A2Qlinux needs a change for that version; the installed one stays |
 | "Questlog X ended within 60 s … going back" | the new version did not start under Proton | the previous version runs again; the failed one is in `<folder>-X-failed` |
 | notification "No terminal for the status window was found" | none of `TERMINALS` installed (§14) | install one |
-| "AION 2's Wine prefix was not found …" / "Only a Flatpak Steam was found" | no prefix in any native installation's libraries; only a Flatpak Steam (§14) | the message lists the files read |
+| "AION 2's Wine prefix was not found …" / "Only a Flatpak Steam was found" | no prefix in any native installation's libraries (the game not started from Steam yet, or installed through another launcher, which is not supported); only a Flatpak Steam (§14) | the message lists the files read |
 | `a2qlinux-setup`: "A2Qlinux's tray icon cannot run here (…)" | no system tray, or Qt cannot start (§14) | the `qt.qpa` lines in the message |
 | `a2qlinux-setup`: "capturing is not allowed yet (…)" | the capture check failed (§14) | `dumpcap`'s own line in the message, and the commands listed |
 | `a2qlinux-setup`: "Questlog X does not fit this A2Qlinux yet, so Y was installed instead" | the newest version refused, an earlier one installed (§6.6, "First installation") | nothing; the updater offers newer versions as usual |
@@ -1944,7 +1992,9 @@ safe at any time, the game running or not. In order:
    (`missing_packages`, `capture_problem`, `tray_problem`,
    `windows_parts_problem`): there is one implementation of each.
 3. Steam (`steam_roots`, the Flatpak case of §14), the game's prefix
-   (`game_prefix`), the Proton that last ran it, Wine's DPI and the
+   (`game_prefix`), the Proton that last ran it, whether Steam's container
+   for the game shows Questlog's folder and `questlog_ctl.exe`'s
+   (`location_lines`, §5.3), Wine's DPI and the
    environment (table below), and whether the `wpcap.dll` there carries
    `BRIDGE_SIGNATURE`.
 4. AION 2's launch option, from every Steam account's
@@ -2011,6 +2061,7 @@ windows still reach the screen through the X11 driver. Checked 30 November
 | `Monitors (as Wine sees them):` | `display_lines` | `xrandr --listmonitors` | Wine draws through X11 (XWayland under Wayland), so this is where Questlog places its overlays |
 | `Desktop scale:` | `display_lines` | KDE: `kscreen-doctor -j` (enabled outputs); GNOME: `<scale>` in `~/.config/monitors.xml` | GNOME without that file: never changed, 1 |
 | `Proton (last run):` | `proton_line` | `config_info` beside the prefix, and the `version` file of the tool folder its paths lie in; the Steam Linux Runtime Questlog runs in on it (`proton.required_runtime`, `runtime_folder`, §5.3) | see below; a problem when the folder holds no `proton` script or its runtime is not installed |
+| `Questlog's folder:` / `A2Qlinux's Windows parts:` | `location_lines` | where `questlog_dir` and `questlog_ctl.exe`'s folder lie, links followed, against `GAME_CONTAINER_SHOWS`, home and Steam's libraries (§5.3) | a note when outside them (Questlog then runs only when A2Qlinux starts before the game); a problem under `/usr` |
 | `Wine DPI:` | `wine_dpi_line` | every `LogPixels` under `Control Panel\Desktop` and `Software\Wine\Fonts` (`user.reg`) and both `Hardware Profiles` keys (`system.reg`) | each with its key: which one Wine applies was not checked; 96 is 100 % |
 | `Steam's environment:` | `environment_lines`, `steam_environment` | `/proc/<pid>/environ` of `steam.sh` (what the session handed Steam), else of `steamrt64/steam` | what the game starts with besides its launch option |
 | `This session's environment (Questlog's):` | `environment_lines` | this process's environment | what Questlog's launch inherits |
@@ -2353,7 +2404,7 @@ not name.
 
 | Setting | Default | Replaces | Read by |
 |---|---|---|---|
-| `questlog_dir` | `~/Games/Questlog` | the `QUESTLOG_DIR` default | launcher (`--exe`), `a2qlinux.desktop` (lock file), `a2qlinux-steam`, `a2qlinux-setup` |
+| `questlog_dir` | `~/Games/Questlog` | the `QUESTLOG_DIR` default; outside home, `/mnt`, `/opt`, `/srv`, `/run/media` and Steam's libraries Questlog cannot join a game started first (§5.3) | launcher (`--exe`), `a2qlinux.desktop` (lock file), `a2qlinux-steam`, `a2qlinux-setup` |
 | `interface` | `""` (every interface) | — | launcher (`--interface`, repeatable): a name or a list of names limiting `Captures` (§4.3) |
 | `after_game` | `"keep"` | — | launcher: §6.7 (`"keep"`) or `close_questlog` (`"close"`) |
 | `after_game_delay` | `15`, at least 10.5 | `GAME_EXIT_GRACE` | launcher, with `after_game = "close"` only |
@@ -2438,6 +2489,15 @@ Steam from Flatpak is not supported: its permissions (Flathub's
 so the launch option cannot reach `~/.local/bin/a2qlinux-steam` or the
 Python environment behind it. When only a Flatpak Steam exists,
 `game_prefix` says so instead of reporting a missing prefix.
+
+**The game from Steam only.** Everything A2Qlinux knows about the game
+comes from Steam: the prefix in a library's `compatdata`, the Proton from
+`config_info` and Steam's launch command, the runtime from Steam's
+manifests (§5.3). AION 2 installed through another launcher (the
+publisher's PURPLE, Lutris, Heroic) has none of these, and
+whether Questlog can follow that version of the game is not known. Such
+setups are not supported; `game_prefix`'s message says so when no Steam
+prefix is found.
 
 **Missing packages: one command per distribution** (`missing_packages`,
 `install_commands`, `distro_family` in `a2qlinux/setup_desktop.py`).

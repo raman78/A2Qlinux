@@ -522,11 +522,54 @@ class WineSessionRunningTest(unittest.TestCase):
                         break
                     q.time.sleep(0.02)
                 self.assertTrue(q.wine_session_running(prefix))
+                self.assertEqual(q.session_wineserver(prefix), server.pid)
                 self.assertFalse(q.wine_session_running(Path(tmp)))
             finally:
                 server.kill()
                 server.wait()
             self.assertFalse(q.wine_session_running(prefix))
+
+
+class SessionSeesTest(unittest.TestCase):
+    """A stand-in /proc whose wineserver's root holds some folders and not others."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.proc = Path(self.tmp.name)
+        self.root = self.proc / "4242" / "root"
+        (self.root / "home" / "u" / "Questlog").mkdir(parents=True)
+
+    def tearDown(self):
+        self.root.chmod(0o755)
+        self.tmp.cleanup()
+
+    def hidden(self, *paths, pid=4242):
+        return q.hidden_from_session(Path("/pfx"), [Path(p) for p in paths], lambda prefix: pid, self.proc)
+
+    def test_folders_the_session_cannot_see_are_named(self):
+        self.assertEqual(self.hidden("/home/u/Questlog", "/games/Questlog"), [Path("/games/Questlog")])
+
+    def test_no_session_hides_nothing(self):
+        self.assertEqual(self.hidden("/games/Questlog", pid=None), [])
+
+    def test_an_unreadable_view_is_unknown_and_said(self):
+        self.root.chmod(0)
+        self.assertIsNone(self.hidden("/games/Questlog"))
+        said = []
+        q.require_session_sees(Path("/pfx"), [Path("/games/Questlog")], lambda prefix: 4242, self.proc,
+                               log=said.append)
+        self.assertEqual(len(said), 1)
+
+    def test_the_start_is_refused_with_what_to_do(self):
+        with self.assertRaises(RuntimeError) as caught:
+            q.require_session_sees(Path("/pfx"), [Path("/home/u/Questlog"), Path("/games/Questlog")],
+                                   lambda prefix: 4242, self.proc)
+        message = str(caught.exception)
+        self.assertIn("/games/Questlog", message)
+        self.assertNotIn("/home/u/Questlog", message)
+        self.assertIn("questlog_dir", message)
+        self.assertIn("before the game", message)
+        q.require_session_sees(Path("/pfx"), [Path("/home/u/Questlog")], lambda prefix: 4242, self.proc)
 
 
 class GamePrefixTest(unittest.TestCase):

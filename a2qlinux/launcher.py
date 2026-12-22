@@ -220,7 +220,8 @@ def game_prefix(appid, roots=None):
                            "the distribution's packages or from Valve; see docs/INSTALL.md.")
     looked = ", ".join(map(str, lists)) or "no Steam installation found"
     raise RuntimeError(f"AION 2's Wine prefix was not found in Steam's libraries ({looked}). "
-                       "Start the game once from Steam so the prefix exists.")
+                       "Start the game once from Steam so the prefix exists. A2Qlinux supports AION 2 "
+                       "from Steam only; other launchers (PURPLE, Lutris, Heroic) are not supported yet.")
 
 
 def install_bridge_dll(prefix):
@@ -952,8 +953,8 @@ def wait_for_questlog_exit(saved_note):
         f"stopped its {len(left)} processes ({saved_note}).")
 
 
-def wine_session_running(prefix):
-    """True while a wineserver serves the game's prefix (WINEPREFIX, else STEAM_COMPAT_DATA_PATH/pfx)."""
+def session_wineserver(prefix):
+    """PID of this user's wineserver serving the game's prefix (WINEPREFIX, else STEAM_COMPAT_DATA_PATH/pfx), or None."""
     prefix = Path(prefix).resolve()
     uid = str(os.getuid())
     with os.scandir("/proc") as entries:
@@ -966,8 +967,49 @@ def wine_session_running(prefix):
             env = dict(item.split("=", 1) for item in _read(f"/proc/{entry.name}/environ").split("\0") if "=" in item)
             served = env.get("WINEPREFIX") or (env.get("STEAM_COMPAT_DATA_PATH", "") + "/pfx")
             if served and Path(served).resolve() == prefix:
-                return True
-    return False
+                return int(entry.name)
+    return None
+
+
+def wine_session_running(prefix):
+    """True while a wineserver serves the game's prefix."""
+    return session_wineserver(prefix) is not None
+
+
+def hidden_from_session(prefix, paths, find=session_wineserver, proc="/proc"):
+    """Those of `paths` that the running Wine session's wineserver cannot see; [] with no session.
+
+    The wineserver opens every file of the session from the container it
+    runs in (a2qlinux.proton), and /proc/<pid>/root is that container's view
+    of the file system. None when that view cannot be read.
+    """
+    pid = find(prefix)
+    if pid is None:
+        return []
+    root = Path(proc) / str(pid) / "root"
+    if not os.access(root, os.R_OK | os.X_OK):
+        return None
+    return [Path(path) for path in paths if not (root / str(Path(path).resolve()).lstrip("/")).exists()]
+
+
+def require_session_sees(prefix, folders, find=session_wineserver, proc="/proc", log=log):
+    """Raise RuntimeError, saying what to do, when the running Wine session cannot see one of `folders`.
+
+    A session the game brought up runs in Steam's container for the game,
+    which shows only some of the host's folders; Questlog cannot join it
+    from one that container does not show (docs/ARCHITECTURE.md §5.3).
+    """
+    unseen = hidden_from_session(prefix, folders, find, proc)
+    if unseen is None:
+        log("Could not read what the running Wine session sees (/proc/<wineserver>/root); starting Questlog "
+            "without checking that it can reach its folder.")
+    elif unseen:
+        raise RuntimeError(
+            "AION 2's Wine session was started by the game, and the container Steam runs it in does not show "
+            f"{', '.join(map(str, unseen))}, so Questlog cannot join it. That container shows your home folder, "
+            + ", ".join(proton.GAME_CONTAINER_SHOWS) + " and Steam's libraries: move Questlog into one of "
+            f"them (questlog_dir in {config.CONFIG_PATH}, then a2qlinux-setup), or start A2Qlinux before the "
+            "game, as the Steam launch option does.")
 
 
 SESSION_END_WAIT = 30   # s for the game's Wine session to close once Questlog has gone
@@ -1513,6 +1555,7 @@ def main():
                 # The game's Proton as it is now: a game started meanwhile, without the launch option, may
                 # run on another one than at this launcher's start (a2qlinux.proton, §5.3).
                 wine.choose(running_game_proton(APPID) or args.game_proton)
+                require_session_sees(prefix, [executable.parent, CTL.parent])
                 log(f"Starting Questlog {questlog_update.installed_version(executable.parent) or '(version unknown)'}.")
                 started = launch_questlog(executable, server, wine, log_path, hidden=hidden)
                 start_watch.started(hidden)

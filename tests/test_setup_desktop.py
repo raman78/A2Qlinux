@@ -236,6 +236,19 @@ class CaptureCheckTest(unittest.TestCase):
         self.assertIsNone(s.capture_problem({"ID": "fedora"}))
 
 
+
+class LocationStepTest(unittest.TestCase):
+    def test_a_folder_the_game_does_not_see_is_a_note(self):
+        said = []
+        self.assertEqual(s.location_step(Path("/games/Questlog"), roots=[], say=said.append), [])
+        self.assertTrue(any(line.startswith("Note: ") and "/games/Questlog" in line for line in said))
+
+    def test_a_folder_under_usr_is_a_problem(self):
+        problems = s.location_step(Path("/usr/share/Questlog"), roots=[], say=lambda line: None)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("/usr/share/Questlog", problems[0])
+
+
 if __name__ == "__main__":
     unittest.main()
 

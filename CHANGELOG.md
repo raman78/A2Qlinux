@@ -11,6 +11,15 @@ What changed for players, release by release. Technical details are in
   `/opt`, `/srv` and `/run/media` (for example `/game-secondary/SteamLibrary`).
   With 0.10.0 Questlog opened but the game never appeared.
 
+### Added
+- When the game is already running and Questlog's folder is somewhere the
+  game's Steam container does not see (outside your home folder, `/mnt`,
+  `/opt`, `/srv`, `/run/media` and your Steam libraries), A2Qlinux now says
+  so and what to do, instead of starting a Questlog that cannot work.
+  `a2qlinux-setup` and `a2qlinux --diagnose` note such a folder too.
+- The guides now say that only AION 2 from Steam is supported; other
+  launchers (PURPLE, Lutris, Heroic) are not yet.
+
 ## [0.10.0] — 2026-12-17
 
 ### Changed

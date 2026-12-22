@@ -256,5 +256,39 @@ class ProtonTest(unittest.TestCase):
         self.assertEqual(merged, "wpcap=n;dxgi=b;d3d11=b;foo=;version=n,b;d3d9=n")
 
 
+class HiddenFromGameTest(unittest.TestCase):
+    """Folders as the game's container shows them: home, the fixed host folders, Steam's libraries."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.steam = Path(self.tmp.name) / "Steam"
+        (self.steam / "steamapps").mkdir(parents=True)
+        (self.steam / "steamapps" / "libraryfolders.vdf").write_text(
+            LIBRARIES % (self.steam, "/game-secondary/SteamLibrary"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def hidden(self, *paths):
+        return proton.hidden_from_game([Path(p) for p in paths], [self.steam], home="/home/u")
+
+    def test_home_fixed_folders_and_libraries_are_shown(self):
+        self.assertEqual(self.hidden("/home/u/Games/Questlog", "/mnt/data/Questlog", "/run/media/u/d/Q",
+                                     "/game-secondary/SteamLibrary/Questlog"), [])
+
+    def test_other_top_level_folders_are_hidden(self):
+        self.assertEqual(self.hidden("/games/Questlog", "/home/other/Questlog", "/mntx/Questlog", "/usr/lib/q"),
+                         [Path("/games/Questlog"), Path("/home/other/Questlog"), Path("/mntx/Questlog"),
+                          Path("/usr/lib/q")])
+
+    def test_a_link_is_judged_by_where_it_leads(self):
+        link = Path(self.tmp.name) / "Questlog"         # under /tmp, itself shown
+        link.symlink_to("/games/Questlog")
+        self.assertEqual(self.hidden(link), [link])
+        other = Path(self.tmp.name) / "Shown"
+        other.symlink_to("/mnt/Questlog")
+        self.assertEqual(self.hidden(other), [])
+
+
 if __name__ == "__main__":
     unittest.main()
