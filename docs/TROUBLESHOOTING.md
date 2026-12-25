@@ -31,6 +31,8 @@ A2Qlinux, what causes them and what to do, followed by common questions.
 | notification "Questlog hung at its start 2 times in a row", the status window stays open | the same fault twice in a row, so A2Qlinux stopped trying | press Enter in the status window, then start "A2Qlinux" from the menu again; if it keeps happening, report it (below) |
 | Questlog's overlays stay over a browser or another Linux program after you switch away from the game | A2Qlinux could not follow which window is in front, or Questlog started without its helper file | the status window, or `~/Games/Questlog/proton-stream/questlog.log`, has a line saying why (lines with `focus:`); report it with `a2qlinux --diagnose --report` |
 | the overlays disappear while you use a program on your other monitor | expected: overlays hide whenever a program other than the game is in front (see "Using Questlog while you play" in [USING.md](USING.md)) | nothing; they come back when you click into the game |
+| (Hyprland) the game looks blurry behind Questlog's overlays | Hyprland blurs the background even where the overlay is transparent | [turn off blur for floating Questlog windows](#hyprland-on-omarchy) |
+| (Hyprland) AION 2 leaves full screen when you open Questlog | Hyprland tiles Questlog's main window beside the game | [make Questlog's window float](#hyprland-on-omarchy) |
 | Questlog's main window is black while the game is in front (for example in the desktop's window overview), and shows again as soon as you click into it or switch to it | expected: Questlog stops drawing its window while the game is in front and covers it (see "Using Questlog while you play" in [USING.md](USING.md)) | nothing; move Questlog's window to another monitor if you want it readable during play |
 | Questlog's main window stays black when you click into it or switch to it, and the desktop says it is "not responding"; the overlays keep working | not known yet: so far seen on GNOME only | make a report (below) while the window is black, before you close anything, and attach it to an issue |
 | Questlog closes half a second after every start ("Questlog has exited (code 1)"), and `questlog.log` ends with `FileNotFoundError` for `appinfo.vdf` | A2Qlinux 0.8.1 or older, which started Questlog through protontricks; protontricks cannot read Steam's newer files | update A2Qlinux ([Updating A2Qlinux itself](UPDATING.md#updating-a2qlinux-itself)) |
@@ -71,6 +73,45 @@ icon instead, which needs a system tray too, and whose menu opens only once
 under Proton. Closing the status window does not quit Questlog either; it
 only stops the live traffic, until you start "A2Qlinux" from the menu again.
 So get the tray icon working before you play.
+
+## Hyprland on Omarchy
+
+These [window rules](https://wiki.hypr.land/0.57.0/configuring/core/rules/window-rules/)
+were tested on Omarchy 4.6 with Hyprland 0.57.2 and Questlog on XWayland.
+Add the rule you need to `~/.config/hypr/looknfeel.lua`.
+
+**The game looks blurry behind the overlays.** With Glassy on, even a
+transparent overlay can blur the whole screen. This rule turns off blur
+only for floating Questlog windows.
+
+```lua
+hl.window_rule({
+  name = "questlog-floating-no-blur",
+  match = {
+    class = "^steam_proton$",
+    title = "^(Questlog|questlog[.]gg)( - .+)?$",
+    float = true,
+    xwayland = true,
+  },
+  no_blur = true,
+})
+```
+
+**AION 2 leaves full screen when you open Questlog.** This rule makes
+Questlog's main window float so the game can stay full screen.
+
+```lua
+hl.window_rule({
+  name = "questlog-float",
+  match = { class = "^steam_proton$", title = "^Questlog$" },
+  float = true,
+})
+```
+
+Run `hyprctl reload && hyprctl configerrors`. For the second rule, choose
+**Quit Questlog** from the tray and start A2Qlinux again. Hyprland decides
+whether to float a window when it first opens. To undo a rule, remove its
+block and repeat these steps.
 
 ## Reporting a problem
 
