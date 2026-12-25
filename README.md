@@ -8,10 +8,11 @@ Questlog reads the game's traffic through Npcap, a Windows driver that cannot
 work under Wine/Proton. A2Qlinux captures the traffic on the Linux side with
 `dumpcap` and hands it to Questlog through its own stand-in for Npcap's
 `wpcap.dll`. Questlog runs inside the game's Proton prefix, in its normal
-live-capture mode, with its overlays over the game. Its program files stay
-as shipped; the only change A2Qlinux makes to Questlog's folder is removing
-the configuration of Questlog's own updater, which cannot install under
-Proton (A2Qlinux updates it instead).
+live-capture mode, with its overlays over the game. A2Qlinux removes the
+configuration of Questlog's own updater, which cannot install under Proton,
+and handles updates itself. If text looks thin and narrow, you can also
+[use static fonts](docs/USING.md#thin-and-narrow-text) in Questlog and its
+overlays. This changes two stylesheets and is off by default.
 
 It also handles what comes with sharing a Wine session with a fullscreen
 game:

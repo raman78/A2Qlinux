@@ -54,6 +54,8 @@ SETTINGS = {
     "auto_update": Setting(True, bool, "Download new Questlog versions in the background and install them "
                                        "at the next start."),
     "update_check_hours": Setting(6, (int, float), "Hours between checks for a new Questlog.", minimum=0.25),
+    "static_fonts": Setting(False, bool, "Use static Encode Sans in Questlog if text looks thin and narrow. "
+                                        "Requires FontTools and Brotli (see docs/USING.md)."),
 }
 
 
@@ -65,6 +67,7 @@ class Settings:
     after_game_delay: float
     auto_update: bool
     update_check_hours: float
+    static_fonts: bool
 
 
 def _line_of(text, key):

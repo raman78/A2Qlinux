@@ -110,6 +110,7 @@ are read when A2Qlinux starts.
 | `after_game_delay` | `15` | with `"close"`: seconds after the game before Questlog closes; at least 10.5, so that Questlog has saved |
 | `auto_update` | `true` | update Questlog automatically ([UPDATING.md](UPDATING.md)) |
 | `update_check_hours` | `6` | hours between checks for a new Questlog |
+| `static_fonts` | `false` | [use static Encode Sans](#thin-and-narrow-text) in Questlog and its overlays |
 
 A mistake in the file (an unknown name, a wrong value, a missing quote) does
 not stop A2Qlinux: that setting keeps its default, and the status window and
@@ -120,6 +121,33 @@ file: `--close-with-game`, `--no-auto-update`, `--interface <name>` (once
 per interface). Put it
 after `a2qlinux` in the menu entry's command, or between `a2qlinux-steam` and
 `%command%` in Steam's launch option.
+
+### Thin and narrow text
+
+On some Proton setups, text in Questlog and its overlays stays very thin
+and narrow even when you increase the overlay scale. Questlog includes its
+own variable font, Encode Sans. A2Qlinux can make a separate file for each
+weight from that font and point Questlog's two stylesheets at those files.
+
+1. Choose **Quit Questlog** from the tray and wait for the status window to close.
+2. Install the two optional libraries once in A2Qlinux's pipx environment.
+   ```
+   pipx inject a2qlinux fonttools brotli
+   ```
+   You can skip this step if you installed A2Qlinux with
+   `pipx install 'a2qlinux[fonts]'`.
+3. Set `static_fonts = true` in `~/.config/a2qlinux/config.toml`. Add the
+   line if it is missing. Start A2Qlinux again.
+
+The first start takes a few extra seconds. A2Qlinux keeps the original
+stylesheets and reuses the fonts until Questlog updates. It then prepares
+the new version automatically. If it cannot recognise the new stylesheets
+or convert the fonts, the status window explains why and Questlog still
+starts. A manual font fix already in place stays in place.
+
+To undo the change, set `static_fonts = false`, quit and restart A2Qlinux.
+This restores the stylesheets A2Qlinux changed. The generated files stay
+with that version of Questlog for reuse.
 
 ## A VPN or several network connections
 

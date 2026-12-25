@@ -16,9 +16,10 @@ Questlog reads the game's network traffic through Npcap's
 cannot run under Wine. A2Qlinux replaces that one DLL with its own
 `wpcap.dll`. The replacement implements the eleven libpcap calls Questlog
 makes and feeds them packets captured on the Linux side. With it, Questlog
-runs its normal live-capture code path inside the game's Proton prefix. Its
-program files stay as shipped; the one change to its folder is the removed
-configuration of its own updater, `resources/app-update.yml` (§6.6).
+runs its normal live-capture code path inside the game's Proton prefix.
+A2Qlinux removes the configuration of Questlog's own updater,
+`resources/app-update.yml` (§6.6). Only if the player enables static fonts
+does it also change two of Questlog's stylesheets (§6.14).
 
 Everything else in this repository exists because Questlog then shares a
 Wine session with a fullscreen game: starting the two in the right order,
@@ -74,6 +75,7 @@ open a status window (§12 "Shown version", §9.1).
 | `a2qlinux/steam.py` (`a2qlinux-steam`) | Linux, as Steam's launch option | starts the launcher with the game, naming the Proton the game starts with; lets the game join a running Questlog |
 | `a2qlinux/proton.py` | Linux, in the launcher and `a2qlinux-setup` | `Wine`: runs Windows programs in the game's prefix on the game's Proton, inside the Steam Linux Runtime that Proton names, the way Steam runs them (§5.3) |
 | `a2qlinux/config.py` | Linux, in every command | user settings from `~/.config/a2qlinux/config.toml` (§13) |
+| `a2qlinux/fonts.py` | Linux, in the launcher | optional static Encode Sans for Questlog and its overlays (§6.14) |
 | `a2qlinux/update.py` | Linux, in the launcher; `install_fresh` from `a2qlinux-setup` | stages new Questlog versions in the background, installs them at the next start; installs Questlog the first time (§6.6) |
 | `a2qlinux/setup_desktop.py` (`a2qlinux-setup`) | Linux, by hand; `refresh_entries` on every `a2qlinux` start | dependency, capture and tray checks with the commands that fix them (§14); first Questlog installation (§6.6); menu entry, icon (§12, "Name and icon"); keeps the menu entry (and an existing desktop shortcut) running this installation's `a2qlinux`, with the current name and icon |
 | `a2qlinux/diagnose.py` | Linux, `a2qlinux --diagnose [--report]` by hand | read-only diagnosis, and a problem report the user can file as a GitHub issue (§9.1) |
@@ -1076,7 +1078,7 @@ section).
      A version installed and then rolled back because it did not start
      (`rollback`, marked `rolled_back`) stays refused for every A2Qlinux:
      that verdict came from running it, not from the checks.
-3. **`install_staged`**, called by `start_questlog` before every Questlog
+3. **`install_staged`**, called by `prepare_questlog` before every full Questlog
    launch: if a version that fits is staged, the Questlog folder is renamed
    to `<folder>-<old version>`, the staged files take its place, and
    `proton-stream` moves across. The launcher's lock is an open file and
@@ -1855,6 +1857,37 @@ overlays go topmost and when to show the mouse cursor for them, so a fake
 answer there reaches the overlays. The fitting change is in Questlog:
 skip the hiding while the main window is topmost or above the game.
 
+### 6.14 Static Encode Sans
+
+On Omarchy under Proton, Questlog's text can appear thin and narrow in
+both the main window and overlays. Increasing the overlay scale keeps
+those proportions. The three Encode Sans WOFF2 files in Questlog 0.1.65
+default to weight 100 and width 75%. Static instances at normal width
+let the renderer select a weight without applying variable font axes.
+
+`prepare_questlog` calls `fonts.configure` after any folder swap (§6.6)
+and before starting the update trial timer. The launcher holds the session
+lock. A second start that just shows a running window skips this step.
+With `static_fonts = true`, the first start of each installation uses
+FontTools and Brotli to turn Questlog's own Latin, Latin Extended and
+Vietnamese subsets into 27 TrueType files at weights 100 through 900
+and width 100%. A2Qlinux ships no fonts.
+
+Under `resources/renderer/aion-2`, both `css/nuxt-google-fonts.css` and
+`_nuxt/entry.<hash>.css` must have the recognised faces. Only their weight,
+stretch and source change. Unicode ranges and fallback faces stay intact.
+The original CSS and generated fonts go together in `fonts/a2qlinux` so
+they follow their own build through an update or rollback. The launcher
+prepares both CSS changes before replacing either file and undoes the
+first replacement if the second fails.
+
+Later starts reuse the fonts and repair missing or empty files. Disabling
+the setting restores the original CSS without requiring FontTools. The
+launcher leaves independently edited stylesheets alone and logs errors
+without blocking startup. A change to this layout never blocks an update.
+`tests/test_fonts.py` exercises both CSS layouts, a folder swap and rollback,
+and recovery from failed conversion and writes.
+
 ## 7. Failure modes
 
 | Symptom | Cause | Where to look |
@@ -2487,6 +2520,7 @@ not name.
 | `after_game_delay` | `15`, at least 10.5 | `GAME_EXIT_GRACE` | launcher, with `after_game = "close"` only |
 | `auto_update` | `true` | — | launcher, §6.6 |
 | `update_check_hours` | `6`, at least 0.25 | `UPDATE_CHECK_EVERY` | launcher, §6.6 |
+| `static_fonts` | `false` | — | launcher, §6.14 |
 
 **Precedence**, highest first: a command-line option (`--exe`,
 `--interface`, `--close-with-game`, `--no-auto-update`), the environment

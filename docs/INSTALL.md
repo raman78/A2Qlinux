@@ -11,12 +11,10 @@ app for AION 2, to run next to the game on Linux. At the end you will have a
 Questlog reads the game's network traffic through Npcap, a Windows driver that
 cannot work on Linux. A2Qlinux captures the traffic on the Linux side with
 Wireshark's capture tool and hands it to Questlog through a small replacement
-for Npcap's library. Questlog's program is not changed: it runs as on
-Windows, inside the same Proton environment as the game, and sees the game
-the way it expects to. The one file A2Qlinux removes from Questlog's folder
-is the setting of Questlog's own updater, because that updater cannot
-install under Proton; A2Qlinux updates Questlog instead
-([UPDATING.md](UPDATING.md)).
+for Npcap's library. Questlog runs inside the same Proton environment as
+the game and sees the game the way it expects to. A2Qlinux removes the
+settings file of Questlog's own updater because that updater cannot install
+under Proton. A2Qlinux [updates Questlog](UPDATING.md) instead.
 
 Because Questlog and the game then share one Windows environment, A2Qlinux
 also takes care of a few things around them. It starts the two in the right
@@ -347,6 +345,10 @@ again. The menu entry keeps working either way.
 Next: [USING.md](USING.md).
 
 ## Removing A2Qlinux
+
+If you enabled [static fonts](USING.md#thin-and-narrow-text) and plan to
+keep Questlog, set `static_fonts = false` and restart A2Qlinux once to
+restore the original stylesheets before uninstalling.
 
 1. Quit Questlog from the tray icon. If you set up the fix for Questlog's
    Open Folder buttons, remove it with `a2qlinux-setup --no-open-folders`.

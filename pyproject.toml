@@ -24,6 +24,9 @@ dependencies = [
 ]
 dynamic = ["version"]
 
+[project.optional-dependencies]
+fonts = ["fonttools", "brotli"]
+
 [project.urls]
 homepage = "https://github.com/raman78/A2Qlinux"
 repository = "https://github.com/raman78/A2Qlinux"
