@@ -347,8 +347,11 @@ Next: [USING.md](USING.md).
 ## Removing A2Qlinux
 
 If you enabled [static fonts](USING.md#thin-and-narrow-text) and plan to
-keep Questlog, set `static_fonts = false` and restart A2Qlinux once to
-restore the original stylesheets before uninstalling.
+keep Questlog, set `static_fonts = false` and choose **Quit Questlog**.
+Wait for the status window to close, then start A2Qlinux once more.
+Check for `Restored Questlog's original stylesheets.` before uninstalling.
+If A2Qlinux reports a separate edit, see the
+[instructions for restoring the original files](USING.md#thin-and-narrow-text).
 
 1. Quit Questlog from the tray icon. If you set up the fix for Questlog's
    Open Folder buttons, remove it with `a2qlinux-setup --no-open-folders`.

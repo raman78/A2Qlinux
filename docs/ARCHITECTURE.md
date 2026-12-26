@@ -1876,17 +1876,29 @@ and width 100%. A2Qlinux ships no fonts.
 Under `resources/renderer/aion-2`, both `css/nuxt-google-fonts.css` and
 `_nuxt/entry.<hash>.css` must have the recognised faces. Only their weight,
 stretch and source change. Unicode ranges and fallback faces stay intact.
-The original CSS and generated fonts go together in `fonts/a2qlinux` so
-they follow their own build through an update or rollback. The launcher
-prepares both CSS changes before replacing either file and undoes the
-first replacement if the second fails.
+The launcher saves the original CSS in `.a2qlinux-original-css` and the
+generated fonts in `fonts/a2qlinux`. Both follow their own build through
+an update or rollback. Losing the generated directory leaves the original
+CSS available for recovery. Earlier builds kept their copies beside the
+fonts. The launcher recognises those copies and saves them separately.
 
-Later starts reuse the fonts and repair missing or empty files. Disabling
-the setting restores the original CSS without requiring FontTools. The
-launcher leaves independently edited stylesheets alone and logs errors
-without blocking startup. A change to this layout never blocks an update.
-`tests/test_fonts.py` exercises both CSS layouts, a folder swap and rollback,
-and recovery from failed conversion and writes.
+After conversion the launcher rechecks both live stylesheets before
+saving the originals and again before replacing the files. If the second
+replacement fails, it undoes the first only if the first file still holds
+the content it wrote. A separate edit stops the operation with a log message.
+
+The launcher records a SHA-256 checksum for each generated TTF, in subset
+and weight order. Later starts can check the files without FontTools. A
+missing file or checksum mismatch triggers regeneration. If conversion
+fails with the generated fonts in use, the launcher tries to restore the
+originals. Disabling the setting also restores the CSS without FontTools.
+Errors are logged and do not block startup or an update.
+
+`tests/test_fonts.py` covers both CSS layouts, edits during conversion,
+cache loss, migration, update and rollback. `tests/test_font_conversion.py`
+builds synthetic WOFF2 fonts with weight and width axes and checks the
+outlines and metrics of all 27 TrueType instances. It runs in CI and
+locally when FontTools and Brotli are installed.
 
 ## 7. Failure modes
 

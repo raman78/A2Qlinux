@@ -1,6 +1,7 @@
 """Small copies of the two CSS layouts, without any of Questlog's assets."""
 
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -47,6 +48,7 @@ class StaticFontsTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.app = Path(tmp.name) / "Questlog"
         self.plain, self.entry = make_renderer(self.app, "First")
+        self.cache = self.plain.parents[1] / "fonts/a2qlinux"
         self.before = self.files()
         self.logged = []
 
@@ -94,16 +96,83 @@ class StaticFontsTest(unittest.TestCase):
     def test_a_missing_weight_is_rebuilt_before_launch(self):
         with patch.object(fonts, "_generate", generate):
             self.configure()
-            regular = self.plain.parents[1] / "fonts/a2qlinux/EncodeSans-latin-400.ttf"
+            regular = self.cache / "EncodeSans-latin-400.ttf"
             regular.unlink()
             self.configure()
         self.assertTrue(regular.is_file())
         self.assertIn(regular.name, self.entry.read_text())
 
+    def test_losing_the_whole_cache_does_not_lose_the_originals(self):
+        with patch.object(fonts, "_generate", generate):
+            self.configure()
+            shutil.rmtree(self.cache)
+            self.configure()
+        self.assertEqual(len(list(self.cache.glob("*.ttf"))), 27, self.logged)
+        shutil.rmtree(self.cache)
+        self.configure(False)
+        for path, data in self.before.items():
+            self.assertEqual(path.read_bytes(), data)
+
+    def test_previous_installation_migrates_backups_out_of_the_cache(self):
+        self.cache.mkdir()
+        generate(self.cache.parent, self.cache)
+        for path in (self.plain, self.entry):
+            (self.cache / path.name).write_bytes(self.before[path])
+            path.write_bytes(fonts._stylesheet(self.before[path]))
+        with patch.object(fonts, "_generate", generate):
+            self.configure()
+        self.assertIn("EncodeSans-latin-400.ttf", self.entry.read_text())
+        shutil.rmtree(self.cache)
+        self.configure(False)
+        for path, data in self.before.items():
+            self.assertEqual(path.read_bytes(), data)
+
+    def test_repairs_a_truncated_or_same_size_corrupt_font(self):
+        with patch.object(fonts, "_generate", generate):
+            self.configure()
+            regular = self.cache / "EncodeSans-latin-400.ttf"
+            for damaged in (b"s", b"broken"):
+                with self.subTest(damaged=damaged):
+                    regular.write_bytes(damaged)
+                    self.configure()
+                    self.assertEqual(regular.read_bytes(), b"static", self.logged)
+
+    def test_a_concurrent_edit_during_conversion_preserves_both_sheets(self):
+        def edit(source, target):
+            generate(source, target)
+            self.entry.write_bytes(self.before[self.entry] + b"/* saved while converting */")
+
+        with patch.object(fonts, "_generate", edit):
+            self.configure()
+        self.assertEqual(self.entry.read_bytes(), self.before[self.entry] + b"/* saved while converting */")
+        self.assertEqual(self.plain.read_bytes(), self.before[self.plain])
+        self.assertIn(self.entry.name, " ".join(self.logged))
+        # A later successful conversion and restore must include the saved edit.
+        with patch.object(fonts, "_generate", generate):
+            self.configure()
+        self.assertIn("EncodeSans-latin-400.ttf", self.entry.read_text())
+        self.configure(False)
+        self.assertEqual(self.entry.read_bytes(), self.before[self.entry] + b"/* saved while converting */")
+
+    def test_an_edit_between_replacements_rolls_back_only_our_change(self):
+        replace = Path.replace
+
+        def edit_after_first(path, destination):
+            result = replace(path, destination)
+            if destination == self.plain:
+                self.entry.write_bytes(b"edited")
+            return result
+
+        with patch.object(fonts, "_generate", generate), patch.object(Path, "replace", edit_after_first):
+            self.configure()
+        self.assertEqual(self.entry.read_bytes(), b"edited")
+        self.assertEqual(self.plain.read_bytes(), self.before[self.plain])
+        self.assertIn(self.entry.name, " ".join(self.logged))
+
     def test_an_incomplete_cache_without_the_converter_reverts_to_variable_fonts(self):
         with patch.object(fonts, "_generate", generate):
             self.configure()
-        (self.plain.parents[1] / "fonts/a2qlinux/EncodeSans-latin-400.ttf").write_bytes(b"")
+        (self.cache / "EncodeSans-latin-400.ttf").write_bytes(b"")
         with patch.dict("sys.modules", {"fontTools.ttLib": None}):
             self.configure()
         self.assertIn("pipx inject", " ".join(self.logged))
@@ -170,6 +239,17 @@ class StaticFontsTest(unittest.TestCase):
         self.configure(False)
         self.assertEqual(self.files(), current)
         self.assertTrue(self.logged)
+
+    def test_an_independent_edit_does_not_prevent_repair_of_referenced_fonts(self):
+        with patch.object(fonts, "_generate", generate):
+            self.configure()
+            edited = self.entry.read_bytes() + b"/* custom */"
+            self.entry.write_bytes(edited)
+            shutil.rmtree(self.cache)
+            self.configure()
+        self.assertEqual(self.entry.read_bytes(), edited)
+        self.assertEqual(len(list(self.cache.glob("*.ttf"))), 27)
+        self.assertIn(self.entry.name, " ".join(self.logged))
 
     def test_failure_writing_second_sheet_restores_first(self):
         replace = Path.replace

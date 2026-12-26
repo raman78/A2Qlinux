@@ -1,5 +1,6 @@
 """Optional static Encode Sans for Questlog under Proton (docs/ARCHITECTURE.md §6.14)."""
 
+from hashlib import sha256
 from pathlib import Path
 import re
 import shutil
@@ -65,26 +66,48 @@ def _generate(source, target):
                 instance.save(target / _filename(subset, weight))
 
 
-def _ensure_fonts(cache, originals, log):
-    """Keep the original stylesheets with this build, including when it becomes a backup."""
+def _checksums(directory, names):
+    """Verify the generated files without loading FontTools on every start."""
+    return b"".join(sha256((directory / name).read_bytes()).digest() for name in names)
+
+
+def _ensure_fonts(cache, log):
     names = [_filename(subset, weight) for subset in SUBSETS for weight in WEIGHTS]
-    ready = cache.is_dir()
-    if ready:
-        missing = [name for name in names if not (cache / name).is_file() or not (cache / name).stat().st_size]
-        if not missing:
+    manifest = "checksums"
+    try:
+        if (cache / manifest).read_bytes() == _checksums(cache, names):
             return
+    except FileNotFoundError:
+        pass
     log("Preparing static Encode Sans for Questlog.")
     with tempfile.TemporaryDirectory(dir=cache.parent) as work:
         build = Path(work) / "fonts"
         build.mkdir()
         _generate(cache.parent, build)
-        if ready:
-            for name in missing:
+        (build / manifest).write_bytes(_checksums(build, names))
+        if cache.exists():
+            # Publish the checksums last. An interrupted repair is retried at the next start.
+            for name in [*names, manifest]:
                 (build / name).replace(cache / name)
         else:
-            for path, data in originals.items():
-                (build / path.name).write_bytes(data)
             build.rename(cache)
+
+
+def _check_unchanged(path, expected):
+    if path.resolve() != path or path.read_bytes() != expected:
+        raise OSError(f"{path.name} changed while preparing fonts")
+
+
+def _save_originals(backup, originals, current):
+    """Keep the original stylesheets with this renderer, separate from the generated fonts."""
+    with tempfile.TemporaryDirectory(dir=backup.parent) as work:
+        saved = Path(work) / "originals"
+        saved.mkdir()
+        for path, data in originals.items():
+            (saved / path.name).write_bytes(data)
+        for path, data in current.items():
+            _check_unchanged(path, data)
+        saved.rename(backup)
 
 
 def _replace(root, current, desired):
@@ -99,12 +122,16 @@ def _replace(root, current, desired):
                 shutil.copymode(path, copy)
         changed = []
         try:
+            for path, data in current.items():
+                _check_unchanged(path, data)
             for path in pending:
+                _check_unchanged(path, current[path])
                 (work / (path.name + ".new")).replace(path)
                 changed.append(path)
         except OSError:
             for path in changed:
-                (work / (path.name + ".old")).replace(path)
+                if path.resolve() == path and path.read_bytes() == desired[path]:
+                    (work / (path.name + ".old")).replace(path)
             raise
 
 
@@ -113,29 +140,38 @@ def configure(questlog_dir, enabled, log):
     try:
         root = Path(questlog_dir).resolve() / "resources/renderer/aion-2"
         cache = root / "fonts/a2qlinux"
-        ready = cache.exists()
-        if not enabled and not ready:
+        backup = root / ".a2qlinux-original-css"
+        saved = backup.exists()
+        # Earlier builds kept the two CSS files alongside the generated fonts.
+        legacy = not saved and (cache / "nuxt-google-fonts.css").exists()
+        if not enabled and not saved and not legacy:
             return
         entries = list(root.glob("_nuxt/entry.*.css"))
         if len(entries) != 1:
             raise ValueError("expected one _nuxt/entry.*.css")
         paths = (root / "css/nuxt-google-fonts.css", entries[0])
-        if any(p.resolve() != p for p in (*paths, cache)):
+        if any(p.resolve() != p for p in (*paths, cache, backup)):
             raise ValueError("unexpected symbolic link in Questlog's renderer")
         current = {p: p.read_bytes() for p in paths}
-        originals = {p: (cache / p.name).read_bytes() for p in paths} if ready else current
+        source = backup if saved else cache
+        originals = {p: (source / p.name).read_bytes() for p in paths} if saved or legacy else current
         patched = {p: _stylesheet(originals[p]) for p in paths}
         for path in paths:
             if current[path] not in (originals[path], patched[path]):
+                # The edited sheets may still use our fonts. Repair those files only.
+                if enabled and any(b"../fonts/a2qlinux/EncodeSans-" in css for css in current.values()):
+                    _ensure_fonts(cache, log)
                 raise ValueError(f"{path.name} was edited separately")
         if enabled:
             try:
-                _ensure_fonts(cache, originals, log)
+                _ensure_fonts(cache, log)
             except Exception:
                 # An incomplete cache may already be referenced by a previous run.
                 if current != originals:
                     _replace(root, current, originals)
                 raise
+        if not saved:
+            _save_originals(backup, originals, current)
         desired = patched if enabled else originals
         if current != desired:
             _replace(root, current, desired)
