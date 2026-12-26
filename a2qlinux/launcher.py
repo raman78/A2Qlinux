@@ -185,6 +185,31 @@ def _steam_helper_matches(env, appid, prefix):
             and (not env.get("STEAM_COMPAT_DATA_PATH") or _compat_prefix(env) == prefix))
 
 
+def questlog_worker(pid):
+    """Find a live Questlog task when the thread group leader has exited.
+
+    Linux then reports a zombie with empty cmdline and environ, even though
+    other threads in the same process can still own the X11 window. Use the
+    task directory under the leader so a reused thread ID cannot point away.
+    """
+    status = _read(f"/proc/{pid}/status")
+    if "State:\tZ" not in status or "Threads:\t1\n" in status:
+        return None
+    try:
+        for tid in os.listdir(f"/proc/{pid}/task"):
+            if not tid.isdigit() or tid == str(pid):
+                continue
+            task = f"{pid}/task/{tid}"
+            if program_name(task) != "questlog.exe":
+                continue
+            info = _read(f"/proc/{task}/status")
+            if f"Tgid:\t{pid}\n" in info and re.search(rf"^Uid:\s+{os.getuid()}\b", info, re.M):
+                return task
+    except OSError:
+        pass
+    return None
+
+
 def game_processes(appid, names, prefix=None, *, include_unknown_game=False):
     """PIDs of this user's processes in the game's Proton prefix, by program name.
 
@@ -199,17 +224,22 @@ def game_processes(appid, names, prefix=None, *, include_unknown_game=False):
         if not entry.name.isdigit():
             continue
         name = program_name(entry.name)
+        worker = None
+        if not name and "questlog.exe" in found:
+            worker = questlog_worker(entry.name)
+            if worker:
+                name = "questlog.exe"
         if name not in found:
             continue
         status = dict(line.split(":", 1) for line in _read(f"/proc/{entry.name}/status").splitlines() if ":" in line)
         owner = status.get("Uid", "").split()[:1]
-        if status.get("State", "").strip()[:1] in {"Z", "X"}:
+        if not worker and status.get("State", "").strip()[:1] in {"Z", "X"}:
             continue
         if owner != [uid]:
             if not owner and include_unknown_game and name == "aion2.exe":
                 found[name].add(int(entry.name))
             continue
-        env = process_environment(entry.name)
+        env = process_environment(worker or entry.name)
         if prefix is None:
             in_game = _matches_appid(env, appid)
         elif name == "steam.exe":
@@ -783,8 +813,12 @@ class QuestlogSession:
         Path(out.name).replace(self.path)
         self.digest = digest
 
-    def owns(self, pid):
+    def owns(self, pid, *, marker=None):
         env = process_environment(pid)
+        if not env and (worker := questlog_worker(pid)):
+            env = process_environment(worker)
+        if marker is not None and env.get("A2QLINUX_QUESTLOG_EXIT") != str(marker):
+            return False
         bridge = env.get("QUESTLOG_PROTON_BRIDGE")
         return bool(bridge and self.digest == self.fingerprint(bridge) and process_prefix(env) == self.prefix)
 
@@ -1262,7 +1296,43 @@ def wait_for_questlog_exit(saved_note, session):
         log("Questlog closed.")
 
 
-def wait_for_invocation(launch, session):
+def release_questlog_start(launch, session):
+    """Release Wine's start.exe /exec only after its Questlog has ended.
+
+    A stuck waiter prevents Proton from writing the exit marker. The parent
+    command, both environments and the per-invocation marker must all agree.
+    """
+    for parent, program, marker in list(proton_invocations()):
+        if not marker or marker != launch.exit_file or program != launch.executable:
+            continue
+        args = _read(f"/proc/{parent}/cmdline").split("\0")
+        if (len(args) < 4 or not args[1].endswith("/proton")
+                or args[2:4] != ["runinprefix", str(program)]):
+            continue
+        for child in _read(f"/proc/{parent}/task/{parent}/children").split():
+            if not child.isdigit():
+                continue
+            try:
+                fd = os.pidfd_open(int(child))
+                try:
+                    cmd = _read(f"/proc/{child}/cmdline").split("\0")
+                    if (exe_name(cmd[0]) != "start.exe" or cmd[1:3] != ["/exec", str(program)]
+                            or f"PPid:\t{parent}\n" not in _read(f"/proc/{child}/status")):
+                        continue
+                    if not all(session.owns(pid, marker=marker) for pid in (parent, child)):
+                        continue
+                    if session.pids() or session.wine.check_prefix() != session.prefix or marker.stat().st_size:
+                        return
+                    signal.pidfd_send_signal(fd, signal.SIGTERM)
+                    log("Stopped the Wine start.exe still waiting for the closed Questlog.")
+                    return
+                finally:
+                    os.close(fd)
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+
+
+def wait_for_invocation(launch, session, *, finished=False):
     """Keep both locks while a late Proton command could still produce a new main process."""
     warned = False
     while True:
@@ -1276,11 +1346,13 @@ def wait_for_invocation(launch, session):
             # A handover can itself become a main process after the original exits.
             if session.pids():
                 clean_up_after_exit(session, session.log_path)
+            if finished:
+                release_questlog_start(launch, session)
 
 
 def finish_previous_launch(questlog, session):
     """Wait for Questlog's exit marker or launch failure, not the lifetime of the Wine session."""
-    wait_for_invocation(questlog, session)
+    wait_for_invocation(questlog, session, finished=True)
     # A handover may have finished, leaving renderers just like a full launch.
     clean_up_after_exit(session, session.log_path)
     if session.pids():
@@ -1575,7 +1647,7 @@ def release_steam_after_questlog(session, then=""):
 def close_questlog(session, log_path, main_pids):
     """False if the original main process vanished before we could ask it to close."""
     result = run_ctl(session, "end-session", log_path, expected=main_pids)
-    if result is None or (result != 0 and not main_pids.intersection(session.pids())):
+    if result is None or (result != 0 and not any(map(questlog_main, main_pids & session.pids()))):
         return False
     wait_for_questlog_exit("Questlog did not respond to the session end", session)
     return True
@@ -1595,7 +1667,8 @@ class QuestlogLaunch:
     the failed launch once no child is left to write the exit file.
     """
 
-    def __init__(self, process, exit_file):
+    def __init__(self, process, exit_file, executable):
+        self.executable = executable
         self.process = process
         self.exit_file = Path(exit_file)
         self.returncode = None
@@ -1650,7 +1723,9 @@ def questlog_process_states(session=None):
     states = []
     pids = session.pids() if session else remaining_questlog()
     for pid in pids:
-        helper = "\0--type=" in _read(f"/proc/{pid}/cmdline", 4096)
+        command = _read(f"/proc/{pid}/cmdline", 4096)
+        # A dead leader's remaining threads cannot accept a window request.
+        helper = not command or "\0--type=" in command
         threads = next((int(line.split(":", 1)[1]) for line in _read(f"/proc/{pid}/status").splitlines()
                         if line.startswith("Threads:")), 0)
         states.append((pid, helper, threads))
@@ -1807,7 +1882,7 @@ def launch_questlog(executable, server, wine, log_path, hidden=False):
     # Publish a pending marker before the command can outlive this launcher.
     exit_file.touch(exist_ok=False)
     try:
-        return QuestlogLaunch(start(call), exit_file)
+        return QuestlogLaunch(start(call), exit_file, executable)
     except OSError:
         exit_file.unlink(missing_ok=True)
         raise
@@ -2033,10 +2108,20 @@ def main():
                         told = False
                         continue
                     break
+                if main_gone_at is None and start_watch.main_pids and all(
+                        "State:\tZ" in _read(f"/proc/{pid}/status") or not os.path.exists(f"/proc/{pid}")
+                        for pid in start_watch.main_pids):
+                    main_gone_at = time.monotonic()
                 if main_gone_at is not None:
-                    # Preserve Open and Keep for the next launch while waiting
-                    # for the original command's delayed exit marker.
-                    time.sleep(0.1)
+                    # Keep requests queued. A dead main can strand its window,
+                    # Chromium workers and Wine's waiter before any marker arrives.
+                    if time.monotonic() - main_gone_at < HUNG_END_WAIT:
+                        time.sleep(0.1)
+                        continue
+                    log("Questlog's main process exited but Proton is still waiting. Cleaning up its session.")
+                    finish_open()
+                    clean_up_after_exit(session, log_path)
+                    finish_previous_launch(questlog, session)
                     continue
                 if not quit_control.quitting and start_watch.watching:
                     states = questlog_process_states(session)

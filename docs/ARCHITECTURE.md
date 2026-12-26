@@ -1689,6 +1689,22 @@ checks before and after file preparation and before rollback. The launcher
 records the new fingerprint immediately before launching Questlog and uses
 it for restarts and cleanup.
 
+**A frozen window after the main thread exits.** Linux can report a
+zombie thread group leader while other threads still hold the X11 window.
+The leader's command line and environment are empty. In that case the
+launcher looks for a live Questlog task under `/proc/<pid>/task`, checks its
+thread group, user, prefix and bridge, and signals the group through its
+pidfd. A dead leader cannot accept window commands.
+
+When the observed main process dies, the launcher gives Proton five
+seconds to report the exit before cleaning up the remaining processes.
+Wine's `start.exe /exec` can still be waiting after they are gone.
+After another five seconds the launcher can send SIGTERM to that waiter
+only if its Proton parent and the waiter both match this Questlog path,
+prefix, bridge and launch marker. The marker must still be empty and
+Questlog must be gone. A pending request to show a window gets no such
+timeout. Both locks stay held until the command exits.
+
 **Cleanup.** After a launch ends and when recovering a previous run,
 `clean_up_after_exit` allows two seconds for processes to exit. If only
 helpers remain, it stops those directly. If the main process survives,

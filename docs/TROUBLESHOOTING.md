@@ -67,6 +67,12 @@ If you see a red Q, right-click it and choose **Quit Questlog**. If you
 started Questlog on its own, use **Quit** on its own tray icon. Closing
 the window with **X** may only hide it.
 
+If a frozen window stays visible after **Quit Questlog**, give A2Qlinux
+a few seconds to clean up the remaining threads and let Proton finish.
+The launcher records that cleanup in `proton-stream/launcher.log`.
+If the window stays frozen, [make a report](#reporting-a-problem) while
+it is still visible.
+
 If there is no icon, try starting A2Qlinux once with the Questlog folder
 you used last time. It can recover a copy left by that folder's previous
 run. A copy left by an older A2Qlinux may lack the information needed to
