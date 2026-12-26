@@ -130,12 +130,14 @@ own variable font, Encode Sans. A2Qlinux can make a separate file for each
 weight from that font and point Questlog's two stylesheets at those files.
 
 1. Choose **Quit Questlog** from the tray and wait for the status window to close.
-2. Install the two optional libraries once in A2Qlinux's pipx environment.
+2. Install the two optional libraries in A2Qlinux's pipx environment.
    ```
    pipx inject a2qlinux fonttools brotli
    ```
    You can skip this step if you installed A2Qlinux with
-   `pipx install 'a2qlinux[fonts]'`.
+   `pipx install 'a2qlinux[fonts]'`. If you
+   [install from source](INSTALL.md#from-the-source-code-instead),
+   repeat the `pipx inject` command each time you run `install-from-source.sh`.
 3. Set `static_fonts = true` in `~/.config/a2qlinux/config.toml`. Add the
    line if it is missing. Start A2Qlinux again.
 
@@ -145,20 +147,31 @@ the new version automatically. If it cannot recognise the new stylesheets
 or convert the fonts, the status window explains why and Questlog still
 starts. A manual font fix already in place stays in place.
 
+Keep the hidden `resources/renderer/aion-2/.a2qlinux-original-css` folder
+with the original stylesheets. If the generated fonts in
+`resources/renderer/aion-2/fonts/a2qlinux` go missing or get damaged,
+A2Qlinux rebuilds them at the next start with static fonts enabled.
+
+#### Restoring the original stylesheets
+
 To undo the change, set `static_fonts = false` and choose **Quit Questlog**.
 Wait for the status window to close before restarting A2Qlinux. During play
 this can take about 10 seconds. Reopening too soon cancels the quit.
-Look for `Restored Questlog's original stylesheets.` in the status window.
+The status window says `Restored Questlog's original stylesheets.` If
+A2Qlinux installs a pending update when you restart, you won't see this
+message. The new version already has its original stylesheets.
 
-A2Qlinux keeps the two original files in
-`resources/renderer/aion-2/.a2qlinux-original-css` inside that version of
-Questlog. Keep this folder for as long as you use the fix. If a stylesheet
-has been edited separately, A2Qlinux reports it and leaves both sheets
-alone so you can compare them with the saved copies.
+If A2Qlinux says a stylesheet was edited separately, it leaves both files
+alone. To restore them by hand, leave `static_fonts = false`, quit Questlog
+again and wait for the status window to close.
 
-The generated files in `resources/renderer/aion-2/fonts/a2qlinux` can be
-reused. If they go missing or get damaged, A2Qlinux rebuilds them at the
-next start with static fonts enabled.
+1. In Questlog's `resources/renderer/aion-2` folder, save copies of
+   `css/nuxt-google-fonts.css` and `_nuxt/entry.<hash>.css` outside Questlog
+   so you keep your edits.
+2. Use only the hidden `.a2qlinux-original-css` folder in that same
+   `aion-2` folder. Check that both filenames match exactly, including the
+   hash. Copy `nuxt-google-fonts.css` back into `css` and the matching
+   `entry.<hash>.css` back into `_nuxt`.
 
 ## A VPN or several network connections
 

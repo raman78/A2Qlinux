@@ -113,16 +113,34 @@ class StaticFontsTest(unittest.TestCase):
         for path, data in self.before.items():
             self.assertEqual(path.read_bytes(), data)
 
-    def test_previous_installation_migrates_backups_out_of_the_cache(self):
+    def install_previous_version(self):
         self.cache.mkdir()
         generate(self.cache.parent, self.cache)
         for path in (self.plain, self.entry):
             (self.cache / path.name).write_bytes(self.before[path])
             path.write_bytes(fonts._stylesheet(self.before[path]))
+
+    def test_previous_installation_migrates_backups_out_of_the_cache(self):
+        self.install_previous_version()
         with patch.object(fonts, "_generate", generate):
             self.configure()
         self.assertIn("EncodeSans-latin-400.ttf", self.entry.read_text())
         shutil.rmtree(self.cache)
+        self.configure(False)
+        for path, data in self.before.items():
+            self.assertEqual(path.read_bytes(), data)
+
+    def test_a_separate_edit_does_not_prevent_backup_migration(self):
+        self.install_previous_version()
+        edited = self.entry.read_bytes() + b"/* custom */"
+        self.entry.write_bytes(edited)
+        with patch.object(fonts, "_generate", generate):
+            self.configure()
+            shutil.rmtree(self.cache)
+            self.configure()
+        self.assertEqual(self.entry.read_bytes(), edited)
+        self.assertEqual(len(list(self.cache.glob("*.ttf"))), 27, self.logged)
+        self.entry.write_bytes(fonts._stylesheet(self.before[self.entry]))
         self.configure(False)
         for path, data in self.before.items():
             self.assertEqual(path.read_bytes(), data)
@@ -156,18 +174,40 @@ class StaticFontsTest(unittest.TestCase):
 
     def test_an_edit_between_replacements_rolls_back_only_our_change(self):
         replace = Path.replace
+        edited = self.before[self.entry] + b"/* custom */"
 
         def edit_after_first(path, destination):
             result = replace(path, destination)
             if destination == self.plain:
-                self.entry.write_bytes(b"edited")
+                self.entry.write_bytes(edited)
             return result
 
         with patch.object(fonts, "_generate", generate), patch.object(Path, "replace", edit_after_first):
             self.configure()
-        self.assertEqual(self.entry.read_bytes(), b"edited")
+        self.assertEqual(self.entry.read_bytes(), edited)
         self.assertEqual(self.plain.read_bytes(), self.before[self.plain])
         self.assertIn(self.entry.name, " ".join(self.logged))
+        self.configure()
+        self.assertIn("EncodeSans-latin-400.ttf", self.entry.read_text())
+        self.configure(False)
+        self.assertEqual(self.entry.read_bytes(), edited)
+
+    def test_an_edit_of_the_first_patched_sheet_keeps_its_original(self):
+        replace = Path.replace
+        patched = fonts._stylesheet(self.before[self.plain])
+
+        def edit_and_fail(path, destination):
+            if destination == self.entry:
+                self.plain.write_bytes(patched + b"/* custom */")
+                raise OSError("read-only entry")
+            return replace(path, destination)
+
+        with patch.object(fonts, "_generate", generate), patch.object(Path, "replace", edit_and_fail):
+            self.configure()
+        self.assertEqual(self.plain.read_bytes(), patched + b"/* custom */")
+        self.plain.write_bytes(patched)
+        self.configure(False)
+        self.assertEqual(self.plain.read_bytes(), self.before[self.plain])
 
     def test_an_incomplete_cache_without_the_converter_reverts_to_variable_fonts(self):
         with patch.object(fonts, "_generate", generate):

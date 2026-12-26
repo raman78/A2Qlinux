@@ -1880,12 +1880,16 @@ The launcher saves the original CSS in `.a2qlinux-original-css` and the
 generated fonts in `fonts/a2qlinux`. Both follow their own build through
 an update or rollback. Losing the generated directory leaves the original
 CSS available for recovery. Earlier builds kept their copies beside the
-fonts. The launcher recognises those copies and saves them separately.
+fonts. The launcher saves those copies separately even if someone has
+since edited the live stylesheets.
 
 After conversion the launcher rechecks both live stylesheets before
 saving the originals and again before replacing the files. If the second
 replacement fails, it undoes the first only if the first file still holds
 the content it wrote. A separate edit stops the operation with a log message.
+After a full rollback of the first attempt, the launcher discards its
+unused snapshot so the next attempt can include the edit. It keeps the
+backup if a live file still uses the fonts or the backup itself changed.
 
 The launcher records a SHA-256 checksum for each generated TTF, in subset
 and weight order. Later starts can check the files without FontTools. A
@@ -1897,8 +1901,8 @@ Errors are logged and do not block startup or an update.
 `tests/test_fonts.py` covers both CSS layouts, edits during conversion,
 cache loss, migration, update and rollback. `tests/test_font_conversion.py`
 builds synthetic WOFF2 fonts with weight and width axes and checks the
-outlines and metrics of all 27 TrueType instances. It runs in CI and
-locally when FontTools and Brotli are installed.
+outlines and metrics of all 27 TrueType instances. It runs in both the
+Tests and Release workflows and locally with FontTools and Brotli installed.
 
 ## 7. Failure modes
 

@@ -9,6 +9,7 @@ import tempfile
 
 SUBSETS = ("latin", "latin-ext", "vietnamese")
 WEIGHTS = range(100, 901, 100)
+STATIC_URL_PREFIX = b"../fonts/a2qlinux/EncodeSans-"
 
 
 def _filename(subset, weight):
@@ -98,19 +99,17 @@ def _check_unchanged(path, expected):
         raise OSError(f"{path.name} changed while preparing fonts")
 
 
-def _save_originals(backup, originals, current):
+def _save_originals(backup, originals):
     """Keep the original stylesheets with this renderer, separate from the generated fonts."""
     with tempfile.TemporaryDirectory(dir=backup.parent) as work:
         saved = Path(work) / "originals"
         saved.mkdir()
         for path, data in originals.items():
             (saved / path.name).write_bytes(data)
-        for path, data in current.items():
-            _check_unchanged(path, data)
         saved.rename(backup)
 
 
-def _replace(root, current, desired):
+def _replace(root, current, desired, first_backup=None):
     """Prepare both writes and their undo before replacing either live stylesheet."""
     with tempfile.TemporaryDirectory(dir=root) as work:
         work = Path(work)
@@ -120,10 +119,12 @@ def _replace(root, current, desired):
                 copy = work / (path.name + suffix)
                 copy.write_bytes(contents)
                 shutil.copymode(path, copy)
+        for path, data in current.items():
+            _check_unchanged(path, data)
+        if first_backup:
+            _save_originals(first_backup, current)
         changed = []
         try:
-            for path, data in current.items():
-                _check_unchanged(path, data)
             for path in pending:
                 _check_unchanged(path, current[path])
                 (work / (path.name + ".new")).replace(path)
@@ -132,6 +133,16 @@ def _replace(root, current, desired):
             for path in changed:
                 if path.resolve() == path and path.read_bytes() == desired[path]:
                     (work / (path.name + ".old")).replace(path)
+                else:
+                    first_backup = None  # A separate edit prevented the rollback. Keep its original.
+            # A fully rolled-back first attempt must not freeze a stale snapshot.
+            # Keep it if either sheet still uses our fonts or the backup changed.
+            if first_backup and not any(STATIC_URL_PREFIX in p.read_bytes() for p in current):
+                copies = {first_backup / p.name: data for p, data in current.items()}
+                if set(first_backup.iterdir()) == set(copies):
+                    for path, data in copies.items():
+                        _check_unchanged(path, data)
+                    first_backup.rename(work / "unused")
             raise
 
 
@@ -156,10 +167,13 @@ def configure(questlog_dir, enabled, log):
         source = backup if saved else cache
         originals = {p: (source / p.name).read_bytes() for p in paths} if saved or legacy else current
         patched = {p: _stylesheet(originals[p]) for p in paths}
+        if legacy:
+            # The old originals are valid even if the live sheets were edited.
+            _save_originals(backup, originals)
         for path in paths:
             if current[path] not in (originals[path], patched[path]):
                 # The edited sheets may still use our fonts. Repair those files only.
-                if enabled and any(b"../fonts/a2qlinux/EncodeSans-" in css for css in current.values()):
+                if enabled and any(STATIC_URL_PREFIX in css for css in current.values()):
                     _ensure_fonts(cache, log)
                 raise ValueError(f"{path.name} was edited separately")
         if enabled:
@@ -170,11 +184,9 @@ def configure(questlog_dir, enabled, log):
                 if current != originals:
                     _replace(root, current, originals)
                 raise
-        if not saved:
-            _save_originals(backup, originals, current)
         desired = patched if enabled else originals
         if current != desired:
-            _replace(root, current, desired)
+            _replace(root, current, desired, first_backup=None if saved or legacy else backup)
             log("Using static Encode Sans in Questlog." if enabled else "Restored Questlog's original stylesheets.")
     except Exception as error:
         # Even a font parser error on a new release must not stop Questlog starting.

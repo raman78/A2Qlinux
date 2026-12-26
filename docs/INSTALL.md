@@ -276,6 +276,10 @@ again. Changes you make yourself to A2Qlinux's Python files take effect the
 next time A2Qlinux starts; after changing the C files in `bridge/`, run the
 script again.
 
+The script replaces A2Qlinux's pipx environment. If you use
+[static fonts](USING.md#thin-and-narrow-text), run
+`pipx inject a2qlinux fonttools brotli` after each reinstall.
+
 Building has been tried on Arch and CachyOS only so far; the other distributions' folders come from their
 package file lists. If Wine's files are somewhere else, the build says so;
 give the folders as `WINE_INCLUDE=<folder with windows/windows.h>` and
@@ -346,12 +350,9 @@ Next: [USING.md](USING.md).
 
 ## Removing A2Qlinux
 
-If you enabled [static fonts](USING.md#thin-and-narrow-text) and plan to
-keep Questlog, set `static_fonts = false` and choose **Quit Questlog**.
-Wait for the status window to close, then start A2Qlinux once more.
-Check for `Restored Questlog's original stylesheets.` before uninstalling.
-If A2Qlinux reports a separate edit, see the
-[instructions for restoring the original files](USING.md#thin-and-narrow-text).
+If you enabled static fonts and plan to keep Questlog,
+[restore the original stylesheets](USING.md#restoring-the-original-stylesheets)
+before uninstalling A2Qlinux.
 
 1. Quit Questlog from the tray icon. If you set up the fix for Questlog's
    Open Folder buttons, remove it with `a2qlinux-setup --no-open-folders`.
