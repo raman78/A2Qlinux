@@ -108,10 +108,12 @@ hl.window_rule({
 })
 ```
 
-Run `hyprctl reload && hyprctl configerrors`. For the second rule, choose
-**Quit Questlog** from the tray and start A2Qlinux again. Hyprland decides
-whether to float a window when it first opens. To undo a rule, remove its
-block and repeat these steps.
+Run `hyprctl reload && hyprctl configerrors`. Hyprland decides whether to
+float a window when it first opens. For the second rule, choose **Quit
+Questlog** from the tray and wait for A2Qlinux's status window to close
+before starting it again. During play this can take about 10 seconds.
+Reopening too soon cancels the quit. To undo a rule, remove its block
+and repeat these steps.
 
 ## Reporting a problem
 
