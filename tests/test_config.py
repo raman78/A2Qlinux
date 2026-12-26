@@ -46,6 +46,24 @@ class LoadTest(unittest.TestCase):
         self.assertEqual(settings.interface, ("enp9s0", "proton0"))
         self.assertEqual(self.load('interface = ""\n')[0].interface, ())
 
+    def test_only_a_boolean_false_disables_the_terminal(self):
+        settings, problems = self.load("show_terminal = false\n")
+        self.assertEqual(problems, [])
+        self.assertFalse(settings.show_terminal)
+        self.assertTrue(self.load("")[0].show_terminal)
+        settings, problems = self.load('show_terminal = "false"\n')
+        self.assertIn("show_terminal", problems[0])
+        self.assertTrue(settings.show_terminal)
+
+    def test_borderless_window_is_opt_in(self):
+        self.assertFalse(self.load("")[0].borderless_window)
+        settings, problems = self.load("borderless_window = true\n")
+        self.assertFalse(problems)
+        self.assertTrue(settings.borderless_window)
+        settings, problems = self.load('borderless_window = "true"\n')
+        self.assertFalse(settings.borderless_window)
+        self.assertIn("borderless_window", problems[0])
+
     def test_interface_list_of_non_names_is_reported(self):
         settings, problems = self.load('interface = ["enp9s0", 3]\n')
         self.assertEqual(len(problems), 1)

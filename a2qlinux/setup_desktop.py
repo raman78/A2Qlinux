@@ -151,7 +151,7 @@ def missing_packages():
         if not installed(program):
             missing.append(program)
             wanted.append(package)
-    if terminal_command([]) is None:
+    if config.load()[0].show_terminal and terminal_command([]) is None:
         missing.append("a terminal for the status window (one of: " + ", ".join(name for name, _ in TERMINALS) + ")")
         wanted.append("terminal")
     if not shutil.which("systemd-run"):

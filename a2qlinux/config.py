@@ -10,9 +10,9 @@ Only behaviour a user may want to change is here. Values that follow from
 how Questlog or Wine work (how long Questlog needs to save, wait limits) are
 named constants in the code, documented in docs/ARCHITECTURE.md.
 
-Nothing wrong in the file is ignored silently: load() returns each problem
-(file, line, what is wrong) next to the settings, using the default for that
-setting; the launcher shows them in its window and as a notification.
+For each invalid setting, load() uses the default and returns a description
+of the problem with the file and line number. The launcher logs each problem
+and shows a notification.
 """
 
 from dataclasses import dataclass
@@ -39,6 +39,10 @@ class Setting:
 SETTINGS = {
     "questlog_dir": Setting("~/Games/Questlog", str,
                             "Folder with Questlog.exe (the QUESTLOG_DIR environment variable overrides it)."),
+    "show_terminal": Setting(True, bool, "Open a status window when starting from the menu or Steam. "
+                                         "Messages are also saved in proton-stream/launcher.log."),
+    "borderless_window": Setting(False, bool, "Remove the white Wine frame around Questlog's main window. "
+                                              "You may need your desktop's shortcut to resize it."),
     "interface": Setting("", (str, list),
                          'Network interfaces to capture on: a name, or a list such as ["eth0", "wg0"]; '
                          "empty: every one with an IPv4 address besides lo (Questlog follows the game's "
@@ -60,6 +64,8 @@ SETTINGS = {
 @dataclass(frozen=True)
 class Settings:
     questlog_dir: Path
+    show_terminal: bool
+    borderless_window: bool
     interface: tuple
     after_game: str
     after_game_delay: float

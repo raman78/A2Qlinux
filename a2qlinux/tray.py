@@ -9,6 +9,7 @@ as long as Questlog runs.
 
 This process only reports what was chosen, one word per line on stdout:
     open    left click, or "Open Questlog"
+    restart "Restart Questlog"
     quit    "Quit Questlog"
 the launcher (a2qlinux/launcher.py) does the rest. It ends when its stdin closes, i.e. when
 the launcher (a2qlinux/launcher.py) stops it or ends itself.
@@ -59,6 +60,7 @@ def main():
     news.setVisible(False)
     menu.addSeparator()
     menu.addAction("Open Questlog").triggered.connect(lambda: report("open"))
+    menu.addAction("Restart Questlog").triggered.connect(lambda: report("restart"))
     menu.addSeparator()
     menu.addAction("Quit Questlog").triggered.connect(lambda: report("quit"))
     tray.setContextMenu(menu)

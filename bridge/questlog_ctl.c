@@ -1,10 +1,14 @@
 /* questlog_ctl.exe - act on a running Questlog from inside its Wine session.
  *
  * The launcher (a2qlinux/launcher.py) runs this in the game prefix, on the game's Proton (a2qlinux/proton.py):
- *   questlog_ctl.exe hide-tray     hide Questlog's own tray icon (only that one)
+ *   questlog_ctl.exe hide-tray [--borderless]
+ *                                  hide Questlog's own tray icon and optionally remove its main window frame
+ *   questlog_ctl.exe window-margin  measure the margin after restoring a minimized or maximized window
  *   questlog_ctl.exe show-tray     show it again (when our icon is gone)
  *   questlog_ctl.exe close-window  close Questlog's main window (what follows is Questlog's closeAction setting)
  *   questlog_ctl.exe end-session   tell Questlog the Windows session is ending
+ * All commands above accept a trailing --before=FILETIME to skip newer processes.
+ *
  *   questlog_ctl.exe folder-handler status|set|remove
  *                                  the prefix's handler for opening a folder (a2qlinux/open_folders.py)
  *
@@ -53,11 +57,14 @@
  * Questlog.exe. Every outcome is printed; the exit code is 0 on success. */
 #include <windows.h>
 #include <shellapi.h>
+#include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define ICON_ID 3
 #define HIDE_TRAY_WAIT_MS 60000
+#define MAIN_WINDOW_WAIT_MS 10000
 #define TRAY_EVENT L"Local\\a2qlinux-tray-%lu-%s"   /* as in focus_hook.c */
 #define TRAY_ANSWER_MS 3000
 #define PROBE_ICON_IDS 16      /* ids tried on a failure, to say which icons the host window has */
@@ -68,6 +75,10 @@ struct search {
     HWND found[64];
     int count;
 };
+
+/* A delayed helper must not target a replacement started after the
+ * launcher checked which Questlog processes were running. */
+static FILETIME process_cutoff;
 
 static int is_questlog_process(DWORD pid)
 {
@@ -80,6 +91,11 @@ static int is_questlog_process(DWORD pid)
     if (!process)
         return 0;
     ok = QueryFullProcessImageNameW(process, 0, image, &size);
+    if (ok && (process_cutoff.dwLowDateTime || process_cutoff.dwHighDateTime)) {
+        FILETIME created, exited, kernel, user;
+        ok = GetProcessTimes(process, &created, &exited, &kernel, &user)
+             && CompareFileTime(&created, &process_cutoff) <= 0;
+    }
     CloseHandle(process);
     if (!ok)
         return 0;
@@ -226,17 +242,79 @@ static int set_tray_hidden(int hidden)
     return 1;
 }
 
+/* Electron can still reserve a narrow margin. Tell the launcher the exact
+ * X window and physical inset. A different layout is left alone. */
+static void report_margin(HWND w)
+{
+    ULONG_PTR xid = (ULONG_PTR)GetPropW(w, L"__wine_x11_whole_window");
+    RECT outer, client;
+    POINT origin = {0, 0};
+    if (!xid || (GetWindowLongW(w, GWL_STYLE) & (WS_CAPTION | WS_THICKFRAME)))
+        return;
+    if (IsZoomed(w) || IsIconic(w)) {
+        printf("borderless: X11 window %lu, margin deferred.\n", (unsigned long)xid);
+        return;
+    }
+    /* This command exits immediately after reporting the measurement. */
+    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE);
+    if (!GetWindowRect(w, &outer) || !GetClientRect(w, &client) || !ClientToScreen(w, &origin))
+        return;
+    LONG margin = origin.x - outer.left;
+    if (margin > 0 && origin.y == outer.top && outer.right - origin.x - client.right == margin
+        && outer.bottom - origin.y - client.bottom == margin)
+        printf("borderless: X11 window %lu, margin %ld.\n", (unsigned long)xid, margin);
+}
+
+/* Electron draws its own title bar. With Wine's decorations disabled the
+ * standard resize frame can still show through on the other three sides.
+ * The window can start hidden and can appear a little after the tray icon. */
+static void remove_window_frame(void)
+{
+    struct search s;
+    for (DWORD waited = 0; !find(&s, L"Chrome_WidgetWin_1", 1) && waited < MAIN_WINDOW_WAIT_MS; waited += 250)
+        Sleep(250);
+    if (s.count != 1) {
+        printf("borderless: expected one Questlog main window, found %d.\n", s.count);
+        return;
+    }
+
+    HWND w = s.found[0];
+    LONG frame = WS_CAPTION | WS_THICKFRAME;
+    LONG style = GetWindowLongW(w, GWL_STYLE);
+    if ((style & frame) != frame) {
+        printf("borderless: no standard frame to remove.\n");
+        report_margin(w);
+        return;
+    }
+
+    UINT flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+    if (!SetWindowLongW(w, GWL_STYLE, style & ~frame)) {
+        printf("borderless: could not change the window style (error %lu).\n", GetLastError());
+        return;
+    }
+    if (!SetWindowPos(w, NULL, 0, 0, 0, 0, flags)) {
+        printf("borderless: could not refresh the window frame (error %lu).\n", GetLastError());
+        if (GetWindowLongW(w, GWL_STYLE) == (style & ~frame))
+            SetWindowLongW(w, GWL_STYLE, style);
+        return;
+    }
+    printf("borderless: removed the frame from Questlog's main window.\n");
+    report_margin(w);
+}
+
 static int close_window(void)
 {
     struct search s;
 
-    if (!find(&s, NULL, 1)) {
-        printf("close-window: Questlog's main window was not found.\n");
+    if (find(&s, NULL, 1) != 1) {
+        printf("close-window: expected one Questlog main window, found %d.\n", s.count);
         return 1;
     }
-    for (int i = 0; i < s.count; i++)
-        PostMessageW(s.found[i], WM_CLOSE, 0, 0);
-    printf("close-window: asked %d Questlog main window(s) to close.\n", s.count);
+    if (!PostMessageW(s.found[0], WM_CLOSE, 0, 0)) {
+        printf("close-window: could not request closure (error %lu).\n", GetLastError());
+        return 1;
+    }
+    printf("close-window: asked Questlog's main window to close.\n");
     return 0;
 }
 
@@ -245,8 +323,8 @@ static int end_session(void)
     struct search s;
     DWORD_PTR answer = 0;
 
-    if (!find(&s, NULL, 1)) {
-        printf("end-session: Questlog's main window was not found.\n");
+    if (find(&s, NULL, 1) != 1) {
+        printf("end-session: expected one Questlog main window, found %d.\n", s.count);
         return 1;
     }
     /* Electron answers on its main window and then ends the process from
@@ -370,8 +448,33 @@ static int folder_handler(const WCHAR *action)
 
 static int run(int argc, WCHAR **argv)
 {
-    if (argc == 2 && !wcscmp(argv[1], L"hide-tray"))
-        return set_tray_hidden(1);
+    if (argc >= 3 && wcscmp(argv[1], L"folder-handler") && !wcsncmp(argv[argc - 1], L"--before=", 9)) {
+        const WCHAR *value = argv[argc - 1] + 9;
+        WCHAR *end;
+        ULARGE_INTEGER cutoff;
+        errno = 0;
+        cutoff.QuadPart = wcstoull(value, &end, 10);
+        if (*value < L'0' || *value > L'9' || errno == ERANGE || *end || !cutoff.QuadPart)
+            return 2;
+        process_cutoff.dwLowDateTime = cutoff.LowPart;
+        process_cutoff.dwHighDateTime = cutoff.HighPart;
+        argc--;
+    }
+    if ((argc == 2 || (argc == 3 && !wcscmp(argv[2], L"--borderless"))) && !wcscmp(argv[1], L"hide-tray")) {
+        if (!process_cutoff.dwLowDateTime && !process_cutoff.dwHighDateTime)
+            GetSystemTimeAsFileTime(&process_cutoff);
+        int result = set_tray_hidden(1);
+        if (argc == 3)
+            remove_window_frame();
+        return result;
+    }
+    if (argc == 2 && !wcscmp(argv[1], L"window-margin")) {
+        struct search s;
+        if (find(&s, L"Chrome_WidgetWin_1", 1) != 1)
+            return 1;
+        report_margin(s.found[0]);
+        return 0;
+    }
     if (argc == 2 && !wcscmp(argv[1], L"show-tray"))
         return set_tray_hidden(0);
     if (argc == 2 && !wcscmp(argv[1], L"close-window"))
@@ -381,8 +484,9 @@ static int run(int argc, WCHAR **argv)
     if (argc == 3 && !wcscmp(argv[1], L"folder-handler")
         && (!wcscmp(argv[2], L"status") || !wcscmp(argv[2], L"set") || !wcscmp(argv[2], L"remove")))
         return folder_handler(argv[2]);
-    printf("usage: questlog_ctl.exe hide-tray | show-tray | close-window | end-session"
-           " | folder-handler status|set|remove\n");
+    printf("usage: questlog_ctl.exe (hide-tray [--borderless] | window-margin"
+           " | show-tray | close-window | end-session) [--before=FILETIME]\n"
+           "       questlog_ctl.exe folder-handler status|set|remove\n");
     return 2;
 }
 

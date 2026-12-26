@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Desktop and menu entry point: open the launcher (a2qlinux.launcher) in a terminal, once.
+"""Start one launcher from the desktop, menu or Steam, optionally in a terminal.
 
 Arguments are passed on to the launcher (a2qlinux.launcher), e.g. --close-with-game.
 
@@ -23,10 +23,9 @@ import subprocess
 import sys
 import time
 
-from . import APP_NAME, ICON
-from .config import questlog_dir
+from . import APP_NAME, ICON, config
 
-LOCK = questlog_dir() / "proton-stream" / ".lock"
+LOCK = config.questlog_dir() / "proton-stream" / ".lock"
 
 # Terminals the status window can open in, first found wins, each with the
 # option after which it takes a program and its arguments as separate words
@@ -90,7 +89,7 @@ def ask_running_launcher(game_starting):
     """Signal the running launcher. True if it answers, False if it has just ended."""
     pid = launcher_pid()
     if pid is None:
-        notify("Already running - use its open terminal window.")
+        notify("Already running - use the A2Qlinux tray icon.")
         return True
     try:
         os.kill(pid, signal.SIGUSR2 if game_starting else signal.SIGUSR1)
@@ -126,13 +125,16 @@ def main():
     options = [arg for arg in sys.argv[1:] if arg != "--for-game"]
     if launcher_running() and ask_running_launcher(for_game):
         return 0
+    launcher = [sys.executable, "-m", "a2qlinux.launcher", *options]
+    if not config.load()[0].show_terminal:
+        return os.execv(launcher[0], launcher)
+
     # The window closes by itself when the launcher ends normally (Questlog
     # closed after the game); on an error it stays open until Enter, so the
     # message can be read.
-    # Any arguments (e.g. --close-with-game) are passed on to the launcher (a2qlinux.launcher).
     script = ('"$0" "$@"; code=$?; if [ $code -ne 0 ]; then echo; '
               'read -rp "A2Qlinux ended with code $code - press Enter to close. "; fi')
-    command = terminal_command(["bash", "-c", script, sys.executable, "-m", "a2qlinux.launcher", *options])
+    command = terminal_command(["bash", "-c", script, *launcher])
     if command is None:
         message = ("No terminal for the status window was found. Install one of: "
                    + ", ".join(name for name, _ in TERMINALS) + ".")

@@ -1,6 +1,6 @@
 """Windows programs in AION 2's prefix, run on the game's own Proton the way Steam runs them (§5.3).
 
-Questlog and our helpers (questlog_ctl.exe, wineboot) join the game's Wine
+Questlog and its helper (questlog_ctl.exe) join the game's Wine
 session in the game's prefix, so they must run on the Proton the game runs
 on, inside the Steam Linux Runtime that Proton asks for. A2Qlinux builds that
 command itself, in the shape Steam uses for the programs it runs beside a
@@ -50,6 +50,7 @@ the Proton the game runs on then.
 
 import os
 import re
+import stat
 from pathlib import Path
 from urllib.parse import quote, unquote
 
@@ -235,8 +236,12 @@ class Wine:
     launcher calls it again before every Questlog start.
     """
 
-    def __init__(self, prefix, roots, log=print):
+    def __init__(self, prefix, roots, log=print, *, prefix_fd=None):
         self.prefix = Path(prefix)
+        # The launcher keeps the directory lock open. Standalone tools (setup)
+        # have no lock and track the directory selected when creating Wine.
+        self._original = os.fstat(prefix_fd) if prefix_fd is not None else self._prefix_stat(self.prefix)
+        self.check_prefix()
         self.roots = [Path(r) for r in roots]
         self.log = log
         self.folder = None
@@ -245,8 +250,30 @@ class Wine:
         self.libraries = []
         self._told = None
 
+    @staticmethod
+    def _prefix_stat(path):
+        try:
+            info = path.stat()
+        except OSError as error:
+            raise RuntimeError(f"Cannot access the Wine prefix {path}: {error}") from error
+        if not path.is_absolute() or not stat.S_ISDIR(info.st_mode):
+            raise RuntimeError(f"The Wine prefix must be an absolute directory: {path}")
+        return info
+
+    def check_prefix(self):
+        """Return Proton's resolved prefix, or raise if it no longer points at the selected directory."""
+        # Proton appends /pfx to STEAM_COMPAT_DATA_PATH. Preserve Steam's path
+        # through symlinks, but never let a command follow one into another prefix.
+        effective = self.prefix.parent / "pfx"
+        resolved = effective.resolve()
+        for path in {self.prefix, effective, resolved}:
+            if not os.path.samestat(self._original, self._prefix_stat(path)):
+                raise RuntimeError(f"Proton's prefix {path} no longer matches the selected prefix {self.prefix}.")
+        return resolved
+
     def choose(self, game_folder=None):
         """Settle on the game's Proton and its runtime; log a change. Raises RuntimeError if it cannot."""
+        self.check_prefix()
         folder, how = choose(self.prefix, game_folder)
         if folder is None:
             if self.folder is not None:
@@ -282,6 +309,7 @@ class Wine:
         """
         if self.folder is None:
             raise RuntimeError("no Proton chosen")      # a bug: choose() comes first
+        self.check_prefix()
         inner = [str(self.folder / "proton"), "runinprefix", str(program), *map(str, args)]
         if exit_file is not None:
             inner = ["/bin/sh", "-c", '"$@"; echo $? > "$0"', str(exit_file), *inner]
@@ -294,9 +322,12 @@ class Wine:
 
         share: further folders the program needs inside the container (its own, an exit file's).
         """
+        prefix = self.check_prefix()
         env = dict(os.environ if base is None else base)
         for name in GAME_VARIABLES:
             env.pop(name, None)
+        # Before Proton sets WINEPREFIX, its wrappers must identify the same prefix.
+        env.pop("WINEPREFIX", None)
         env["STEAM_COMPAT_DATA_PATH"] = str(self.prefix.parent)
         if self.roots:
             env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = str(self.roots[0])
@@ -307,5 +338,12 @@ class Wine:
                 folder = str(folder)
                 if folder not in shared and not (folder == "/usr" or folder.startswith("/usr/")):
                     shared.append(folder)
+            # A pfx symlink may leave Steam's libraries. Mount just its target
+            # when the runtime would not already be able to follow the link.
+            visible = ("/usr", *GAME_CONTAINER_SHOWS, Path.home(), *shared)
+            if not any(prefix.is_relative_to(Path(folder).resolve()) for folder in visible):
+                if prefix == Path("/") or ":" in str(prefix):
+                    raise RuntimeError(f"Cannot safely share Wine prefix {prefix} with Steam's runtime.")
+                shared.append(str(prefix))
             env[SHARED_VARIABLE] = ":".join(shared)
         return env
