@@ -8,10 +8,11 @@ Questlog reads the game's traffic through Npcap, a Windows driver that cannot
 work under Wine/Proton. A2Qlinux captures the traffic on the Linux side with
 `dumpcap` and hands it to Questlog through its own stand-in for Npcap's
 `wpcap.dll`. Questlog runs inside the game's Proton prefix, in its normal
-live-capture mode, with its overlays over the game. Its program files stay
-as shipped; the only change A2Qlinux makes to Questlog's folder is removing
-the configuration of Questlog's own updater, which cannot install under
-Proton (A2Qlinux updates it instead).
+live-capture mode, with its overlays over the game. A2Qlinux removes the
+configuration of Questlog's own updater, which cannot install under Proton,
+and handles updates itself. If text looks thin and narrow, the optional
+`static_fonts` setting changes two stylesheets to use static Encode Sans
+in Questlog and its overlays. It is off by default.
 
 It also handles what comes with sharing a Wine session with a fullscreen
 game:
@@ -53,7 +54,7 @@ for Arch, Debian, Ubuntu, Fedora and openSUSE. In short:
 ## Documentation
 
 - [docs/INSTALL.md](https://github.com/raman78/A2Qlinux/blob/main/docs/INSTALL.md) — requirements, installing, removal.
-- [docs/USING.md](https://github.com/raman78/A2Qlinux/blob/main/docs/USING.md) — starting, tray icon, playing.
+- [docs/USING.md](https://github.com/raman78/A2Qlinux/blob/main/docs/USING.md) — starting, tray icon, playing, static fonts.
 - [docs/UPDATING.md](https://github.com/raman78/A2Qlinux/blob/main/docs/UPDATING.md) — Questlog updates, installing Questlog
   by hand, and updating A2Qlinux itself (`pipx upgrade a2qlinux`).
 - [docs/TROUBLESHOOTING.md](https://github.com/raman78/A2Qlinux/blob/main/docs/TROUBLESHOOTING.md) — problems, reporting one
@@ -70,6 +71,7 @@ for Arch, Debian, Ubuntu, Fedora and openSUSE. In short:
 | `a2qlinux/desktop.py` | `a2qlinux`: menu-entry entry point; one launcher at a time |
 | `a2qlinux/tray.py` | tray icon (PyQt6) |
 | `a2qlinux/config.py` | settings from `~/.config/a2qlinux/config.toml` |
+| `a2qlinux/fonts.py` | optional static fonts for Questlog and its overlays |
 | `a2qlinux/update.py` | installing Questlog, and background Questlog updates: download, verify, check, install, roll back |
 | `a2qlinux/steam.py` | `a2qlinux-steam`: Steam launch-option wrapper |
 | `a2qlinux/setup_desktop.py` | `a2qlinux-setup`: dependency and capture checks with install commands, Questlog installation, menu entry, icon |

@@ -46,6 +46,15 @@ class LoadTest(unittest.TestCase):
         self.assertEqual(settings.interface, ("enp9s0", "proton0"))
         self.assertEqual(self.load('interface = ""\n')[0].interface, ())
 
+    def test_static_fonts_require_an_explicit_true(self):
+        settings, problems = self.load("static_fonts = true\n")
+        self.assertEqual(problems, [])
+        self.assertTrue(settings.static_fonts)
+        self.assertFalse(self.load("")[0].static_fonts)
+        settings, problems = self.load('static_fonts = "yes"\n')
+        self.assertFalse(settings.static_fonts)
+        self.assertIn("static_fonts", problems[0])
+
     def test_interface_list_of_non_names_is_reported(self):
         settings, problems = self.load('interface = ["enp9s0", 3]\n')
         self.assertEqual(len(problems), 1)

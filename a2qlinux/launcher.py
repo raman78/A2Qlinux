@@ -38,7 +38,7 @@ import sys
 import threading
 import time
 
-from . import APP_NAME, ICON, config, proton, shown_version
+from . import APP_NAME, ICON, config, fonts, proton, shown_version
 from . import update as questlog_update
 from .focus import FocusFollower
 from .pcap_bridge import BridgeServer, read_records
@@ -1424,6 +1424,14 @@ def end_hung_questlog():
     log(f"{len(left)} of Questlog's processes were still there {HUNG_END_WAIT} s after SIGTERM; killed them.")
 
 
+def prepare_questlog(questlog_dir, state_dir, auto_update, static_fonts):
+    """Prepare the installed files before a full start. Return whether to start an update trial."""
+    questlog_update.disable_builtin_updater(questlog_dir, log)
+    installed = auto_update and questlog_update.install_staged(questlog_dir, state_dir, log)
+    fonts.configure(questlog_dir, static_fonts, log)
+    return bool(installed)
+
+
 def launch_questlog(executable, server, wine, log_path, hidden=False, hold_session=True):
     """Start Questlog in the game prefix; a QuestlogLaunch (hold_session) or the bare launch.
 
@@ -1548,8 +1556,7 @@ def main():
             def start_questlog(hidden=False):
                 # A fresh Questlog shows its window (unless hidden); earlier "open" requests are answered by that.
                 requests.take()
-                questlog_update.disable_builtin_updater(executable.parent, log)
-                if auto_update and questlog_update.install_staged(executable.parent, state_dir, log):
+                if prepare_questlog(executable.parent, state_dir, auto_update, settings.static_fonts):
                     trial["until"] = time.monotonic() + UPDATE_TRIAL
                 install_focus_dll(executable.parent)
                 # The game's Proton as it is now: a game started meanwhile, without the launch option, may
