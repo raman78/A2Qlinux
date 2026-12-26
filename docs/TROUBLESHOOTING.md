@@ -7,14 +7,21 @@ A2Qlinux, what causes them and what to do, followed by common questions.
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
+| Questlog is frozen or leaves a window behind | the main process or one of its helpers can get stuck | right-click the red Q and choose **Restart Questlog**. If the icon is gone, start A2Qlinux from the menu once. See [Starting Questlog](USING.md#starting-questlog) |
+| The terminal takes up space while playing | A2Qlinux opens a status window by default | set `show_terminal = false` in [Settings](USING.md#settings) and restart A2Qlinux |
+| Thin white lines along the sides and bottom of Questlog | Wine draws a resize frame around the main window | try [removing the frame](USING.md#white-window-frame) |
 | "No capture bridge: start Questlog with A2Qlinux" in Questlog | Questlog was started some other way | quit it, start "A2Qlinux" from the menu |
-| "Capture bridge not reachable" | the status window was closed | start "A2Qlinux" from the menu again; after about 10 seconds it closes that Questlog and starts it with the traffic |
+| "Capture bridge not reachable" | the status window was closed | start A2Qlinux from the menu again with the same Questlog folder. If it cannot recognise the old copy, see [Closing a previous copy](#closing-a-previous-copy) |
 | "Questlog is still running from an A2Qlinux that has ended …" in the status window | the status window of an earlier start was closed, which left Questlog without traffic and without a tray icon | nothing: after about 10 seconds, so that Questlog has saved, A2Qlinux closes it and starts it again |
 | "Capture bridge closed the connection" | A2Qlinux stopped | read the status window, start again |
 | "Aion 2's traffic can't be read" before you log in | harmless, it goes away on its own | log in to a server |
-| "Questlog is already running in the game prefix without the capture bridge" | a Questlog started outside A2Qlinux is open | quit it from its own tray icon, start again from the menu |
+| "Another A2Qlinux is using the game's Wine prefix" | another A2Qlinux is running, possibly from a different Questlog folder | use its red Q or choose **Quit Questlog** there before switching folders |
+| "Questlog is running outside this launcher or its ownership could not be verified" | A2Qlinux cannot confirm that every Questlog process belongs to this run or the one it is trying to recover | see [Closing a previous copy](#closing-a-previous-copy) |
+| "Still waiting for the previous Questlog command to exit" | a start or a request to show a hidden window is still pending | leave A2Qlinux running. If the wait continues, [make a report](#reporting-a-problem) while it waits |
+| "The running game's Wine prefix does not match Steam's compatdata path" or "Proton's prefix … no longer matches the selected prefix" | the game's Windows environment has moved or two paths point to different folders | close the game and check that Steam's library is available. Start the game once from Steam, then start A2Qlinux again |
+| "Another copy will not be started" | Questlog is still running or Proton is still starting it or opening its window, possibly from another folder | let it finish starting or closing, then try the original Questlog folder. See [Closing a previous copy](#closing-a-previous-copy) |
 | "Settings: … line N …" in the status window, or a notification about the settings file | a mistake in `~/.config/a2qlinux/config.toml` | fix that line; until then the setting keeps its default |
-| Steam shows AION 2 as running after you closed it | a program the game started is still ending, or the game was started before Questlog and Questlog restarts about 10 seconds after the game; or another Windows program started in the game's environment still runs | wait 30 seconds; the status window says what it ended or which program holds the game; Stop in Steam is safe, it does not touch Questlog |
+| Steam shows AION 2 as running after you closed it | Questlog may still be restarting, another program may be keeping the session open, or A2Qlinux cannot confirm which game the Steam helper belongs to | wait for Questlog to finish closing or restarting, then allow up to 30 seconds. Check the status window. If the game has closed and Steam still says it is running, use **Stop** in Steam |
 | Steam keeps saying "launching" while Questlog is open | Play was pressed without the launch option | set the Steam launch option; meanwhile A2Qlinux closes Questlog, lets the game start and reopens it. If Questlog does not close by itself and the game only starts once you quit Questlog, run `a2qlinux --diagnose` (below) and report it |
 | a microphone icon flickers in the tray for a second or two when Questlog starts (KDE) | Wine checks every sound input once when a program first uses sound, opening each for a moment; KDE shows its microphone indicator each time. Nothing is recorded | nothing to do; it happens once per start |
 | two Questlog icons in the tray | hiding Questlog's own icon failed (up to A2Qlinux 0.10.0 this happened every time with GE-Proton on KDE) | update A2Qlinux; otherwise the status window says why. Both icons work, but use A2Qlinux's, the one with the red Q |
@@ -54,11 +61,27 @@ A2Qlinux, what causes them and what to do, followed by common questions.
 | `a2qlinux-setup`: "Questlog X does not fit this A2Qlinux yet … No earlier version was installed instead" | as above, and no earlier version could be installed either (the reason follows) | update A2Qlinux (`pipx upgrade a2qlinux`); if there is no newer A2Qlinux yet, install an earlier Questlog by hand ([UPDATING.md](UPDATING.md#installing-questlog-by-hand)) |
 | `a2qlinux-setup` says the tray icon cannot run | see below | see below |
 
+## Closing a previous copy
+
+If you see a red Q, right-click it and choose **Quit Questlog**. If you
+started Questlog on its own, use **Quit** on its own tray icon. Closing
+the window with **X** may only hide it.
+
+If there is no icon, try starting A2Qlinux once with the Questlog folder
+you used last time. It can recover a copy left by that folder's previous
+run. A copy left by an older A2Qlinux may lack the information needed to
+recognise it. If A2Qlinux asks you to close it yourself, let Questlog
+save for at least 10 seconds. In System Monitor, check the command line
+for `Questlog.exe` and end only the leftover Questlog processes. Leave
+`wineserver` running, since the game shares it. Then start A2Qlinux again.
+If you cannot identify the processes, [make a report](#reporting-a-problem)
+while they are still running.
+
 ## The tray icon
 
-A2Qlinux shows Questlog's icon in your desktop's system tray; its menu has
-Open Questlog and Quit Questlog. `a2qlinux-setup` checks that the icon can
-run and prints what stands in the way:
+A2Qlinux shows Questlog's icon in your desktop's system tray. Its menu has
+Open Questlog, Restart Questlog and Quit Questlog. `a2qlinux-setup` checks
+that the icon can run and prints what stands in the way.
 
 | What it prints | What to do |
 |---|---|

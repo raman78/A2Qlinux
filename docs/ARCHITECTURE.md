@@ -79,27 +79,26 @@ open a status window (§12 "Shown version", §9.1).
 | `a2qlinux/diagnose.py` | Linux, `a2qlinux --diagnose [--report]` by hand | read-only diagnosis, and a problem report the user can file as a GitHub issue (§9.1) |
 | `a2qlinux/bin/wpcap.dll` (from `bridge/wpcap_bridge.c`) | prefix, in Questlog's NodeService process | libpcap stand-in; window-order guard |
 | `a2qlinux/bin/version.dll` (from `bridge/focus_hook.c`), copied beside `Questlog.exe` | prefix, in Questlog's processes; acts in its main process only | passes `version.dll`'s functions to Wine's; answers Questlog's `IsIconic` about the game's window with yes while a non-Wine window is active, so Questlog hides its overlays (§6.12); makes Questlog add its tray icon hidden, and hides or shows it for `questlog_ctl.exe` (§6.2) |
-| `a2qlinux/bin/questlog_ctl.exe` (from `bridge/questlog_ctl.c`) | prefix, started per command | hides/shows Questlog's tray icon, closes its window, ends its session |
+| `a2qlinux/bin/questlog_ctl.exe` (from `bridge/questlog_ctl.c`) | prefix, started per command | hides/shows Questlog's tray icon, optionally removes the main window frame, closes its window, ends its session |
 
 ## 3. Invariants
 
-- **I1 — one launcher.** `session_lock` holds an exclusive `flock` on
-  `<Questlog dir>/proton-stream/.lock` for the launcher's lifetime and writes
-  its PID into the file. A second launcher would start a second bridge, while
-  its Questlog launch would hand over to the running Questlog on the first
-  bridge. Holding the lock is also proof that no other launcher runs, so
-  a Questlog found with the bridge in its environment was left by one that
-  has ended (§6.11).
+- **I1 — one launcher per prefix.** The launcher holds two exclusive
+  `flock` locks. It writes its PID to `<Questlog dir>/proton-stream/.lock`
+  for the desktop entry (§6.5). It also locks the Wine prefix directory
+  itself, without creating a file there. This prevents a second launcher
+  using another Questlog folder from starting a competing bridge in the
+  same prefix. Recovery also checks which bridge a surviving Questlog
+  used (§6.11).
 - **I2 — Questlog only.** Nothing A2Qlinux does acts on other programs in the
   prefix (the game, other meters such as NotMeter). Per-object Windows calls
   (one icon, one window) are used instead of prefix- or session-wide switches.
-  The one exception, `wineboot -e` in `close_questlog`, runs only when the
-  game has been gone for `GAME_EXIT_GRACE` seconds (see §6.4). After the game,
-  the game's own `steam.exe` is ended (§6.7), as Steam's Stop would; only once
-  `AION2.exe` is gone and only the `steam.exe` below Steam's reaper for the
-  game. With the user's consent, `a2qlinux-setup` adds one registry entry
-  to the prefix: a command for the verb "explore" of folders, which Wine
-  lacks (§6.10). It only fills a gap: it is never written over a command
+  This also applies when closing Questlog after the game (§6.4).
+  Once `AION2.exe` is gone, the launcher can end the game's own
+  `steam.exe` (§6.7), as Steam's Stop would. With the user's consent,
+  `a2qlinux-setup` adds one registry entry to the prefix for the
+  "explore" verb of folders, which Wine lacks (§6.10).
+  It only fills a gap: it is never written over a command
   that is already there, and in its absence every such call fails.
   `version.dll` (§6.12) is placed in Questlog's own folder and loaded
   through `WINEDLLOVERRIDES` in Questlog's environment only; the game and
@@ -114,8 +113,12 @@ open a status window (§12 "Shown version", §9.1).
 
 ## 4. Data flow: capture
 
-1. `a2qlinux/launcher.py` takes the lock (I1) and checks that `dumpcap` is the
-   distribution's root-owned binary (`system_dumpcap`).
+1. `a2qlinux/launcher.py` finds the prefix (`game_prefix`) from a running
+   `AION2.exe`'s environment, else from the `libraryfolders.vdf` of each
+   native Steam installation (`steam_roots`, §14). It locks the prefix
+   and Questlog's folder (I1), checks that `dumpcap` is the
+   distribution's root-owned binary (`system_dumpcap`) and checks for
+   processes left by an earlier launcher (§6.11).
 2. It starts `BridgeServer` on `127.0.0.1` with a random port and token.
    `Captures` then starts one `dumpcap -F pcap` per network interface with
    an IPv4 address besides `lo` (or per interface named in the `interface`
@@ -135,10 +138,8 @@ open a status window (§12 "Shown version", §9.1).
    only means that the packets go to `dumpcap`'s stdout, the pipe into the
    launcher. Before this, `dumpcap` inherited the launcher's stderr and
    these lines showed up unmarked in the terminal.
-3. It finds the prefix (`game_prefix`): from a running `AION2.exe`'s
-   environment, else from the `libraryfolders.vdf` of each native Steam
-   installation (`steam_roots`, §14). Then it installs
-   `a2qlinux/bin/wpcap.dll` as `drive_c/windows/system32/Npcap/wpcap.dll`
+3. It installs `a2qlinux/bin/wpcap.dll` in the prefix as
+   `drive_c/windows/system32/Npcap/wpcap.dll`
    (`install_bridge_dll`). It replaces only an empty marker or an older build
    of ours, recognised by the string `questlog-proton bridge`
    (`BRIDGE_SIGNATURE`, kept from the project's first name: a new string
@@ -147,7 +148,7 @@ open a status window (§12 "Shown version", §9.1).
 4. It starts Questlog in the prefix on the game's Proton
    (`launch_questlog`, through `proton.Wine`, §5.3):
    `<runtime>/_v2-entry-point --verb=run -- /bin/sh -c '"$@"; echo $? >
-   questlog.exit' … <Proton>/proton runinprefix Questlog.exe …`, in a
+   "$0"' <exit-file> … <Proton>/proton runinprefix Questlog.exe …`, in a
    systemd scope of its own, so that the launch outlives Questlog for as
    long as the Wine session is in use (§5.1, "The launch holds the
    session"). It passes:
@@ -438,28 +439,29 @@ that moment with its exit code, its container returned only when the game
 ended 20 s later, and the game ran to its end.
 
 So `launch_questlog` runs Questlog as `<runtime>/_v2-entry-point
---verb=run -- /bin/sh -c '"$@"; echo $? > "$0"' <proton-stream>/questlog.exit
+--verb=run -- /bin/sh -c '"$@"; echo $? > "$0"' <proton-stream>/questlog-<pid>-<n>.exit
 <Proton>/proton runinprefix Questlog.exe --no-sandbox`
 (`proton.Wine.command` with an exit file):
 
-- the shell writes Questlog's own exit code to `questlog.exit` as soon as
-  Questlog ends, while the container holding the session lasts as long as
-  anything runs in it;
-- `QuestlogLaunch` wraps the launch for the launcher: `poll()`, `wait()` and
-  `returncode` follow Questlog itself through that file, or the launch if it
-  ends first (Proton or the runtime failed), so the launcher's handling of
-  Questlog ending (quit, restart after the game, update trial) is unchanged;
-- the launch runs under `systemd-run --user --scope` (`questlog-<pid>-<n>`):
-  it stays the launcher's child, but in a cgroup of its own. The service
-  `a2qlinux-steam` starts the launcher in kills what is left in its cgroup
-  when the launcher exits, which would take the session along just the same.
+- Each invocation gets its own empty `.exit` file before it starts. This
+  includes the second start to show a hidden window (§6.3), which can
+  become the main instance if the original exits. The shell writes the
+  exit code as soon as `runinprefix` returns. The command also inherits
+  the path as `A2QLINUX_QUESTLOG_EXIT`, so the launcher can recognise a
+  surviving Proton interpreter even after its shell has gone.
+- `QuestlogLaunch.poll()` reads and removes that file. If the outer
+  command exits first, its status counts only once no surviving command
+  carries the same marker. A shell could still be about to start Proton,
+  even with no Questlog process visible. `wait()` and the window activation
+  thread share the same result.
+- Where `systemd-run` is available, each invocation runs in its own
+  `--user --scope` (`questlog-<pid>-<n>`). The service that
+  `a2qlinux-steam` starts kills whatever remains in its cgroup when the
+  launcher exits. The separate scope lets the Wine session survive.
 
-A Questlog started again during play joins the running session. The
-launches of earlier Questlog starts wait in their scopes until the session
-ends, then end together with it. `show_questlog_window`'s second start,
-which only hands a request to the running Questlog, has no exit file and no
-scope (`hold_session=False`): it brings up nothing, so its container ends
-as soon as it has handed over.
+A Questlog started again during play joins the running session. Earlier
+containers can keep serving the game until the session ends, even after
+their Questlog commands have reported completion.
 
 Checked, while Questlog was started through protontricks, with a stand-in
 program for the game (10 November 2026): after
@@ -481,11 +483,12 @@ restarted.
 
 When Play is pressed without `a2qlinux-steam`, the launcher sees a pending
 launch (`steam_launch_pending`). It looks for Proton's own process,
-`python3 …/proton waitforexitandrun …AION2.exe`, with the game's app id in
-its environment, while no `AION2.exe` runs yet. It then closes Questlog
-(`close_questlog`), waits for the game (`wait_for_game_or_cancel`) and starts
-Questlog again on the same bridge. If Steam gives up (10 s with no pending
-launch), Questlog comes back without the game.
+`python3 …/proton waitforexitandrun …AION2.exe`, with the game's app ID
+and matching `STEAM_COMPAT_DATA_PATH/pfx`, while no `AION2.exe` runs in
+the selected prefix. It then closes Questlog alone (§6.4), waits for the
+game (`wait_for_game_or_cancel`) and starts Questlog again on the same
+bridge. If Steam gives up (10 s with no pending launch), Questlog comes
+back without the game.
 
 Only Proton's process counts, in exactly that shape. An earlier version
 matched any process whose command line contained `waitforexitandrun`. Steam
@@ -503,10 +506,24 @@ restarted to release Steam (§6.7).
 
 Questlog and the game share one Wine session in one prefix, so they have to
 run on the same Proton: two Protons would bring up two `wineserver`s of
-different builds over the same prefix. A2Qlinux runs every Windows program
-in the prefix - Questlog, `questlog_ctl.exe`, `wineboot -e` - on the game's
-Proton itself (`a2qlinux/proton.py`, class `Wine`), the way Steam runs the
-programs it starts beside a game.
+different builds over the same prefix. A2Qlinux runs both Questlog and
+`questlog_ctl.exe` on the game's Proton itself (`a2qlinux/proton.py`,
+class `Wine`), the way Steam runs the programs it starts beside a game.
+
+**Prefix selection.** The Steam app ID helps locate the running game.
+Once the launcher locks a prefix, it follows game starts and exits only
+in that prefix. A second Steam library can have the same app ID.
+For a running game, `WINEPREFIX` and `STEAM_COMPAT_DATA_PATH/pfx` must
+agree when both are set. For Proton itself, the compatdata path decides
+which prefix it will use, since Proton replaces any inherited `WINEPREFIX`.
+
+`Wine` keeps Steam's path even when `pfx` is a symlink. Before choosing
+Proton or building a command or its environment, it checks that both the
+selected path and the `pfx` Proton will use still have the device and inode
+of the locked directory. Setup uses the directory it first selected.
+Replacing the directory or redirecting a link stops the command.
+If Steam's runtime cannot already see a linked prefix, the launcher
+shares just the target directory with it.
 
 **Why not protontricks any more.** Until 0.9.0 those programs were started
 through protontricks. protontricks finds a game's Proton in Steam's app info
@@ -552,8 +569,9 @@ helper beside a game (its install-script evaluator, `console_log.txt`):
   compatdata folder, and `STEAM_COMPAT_CLIENT_INSTALL_PATH`, the Steam
   installation, as Steam sets them; `SteamAppId`, `SteamGameId` and
   `STEAM_COMPAT_APP_ID` removed, so that Proton applies no workaround meant
-  for a game. `game_processes` still recognises the programs as the game
-  prefix's, by `STEAM_COMPAT_DATA_PATH`.
+  for a game. The launcher also removes any inherited `WINEPREFIX` from
+  these commands. This lets the launcher identify the runtime and shell
+  by `STEAM_COMPAT_DATA_PATH` before Proton sets its own `WINEPREFIX`.
 - The container shows the host's home, `/mnt`, `/opt`, `/srv`, `/tmp` and
   `/run/media`, but not other top-level folders: a `/games` on the
   development machine was missing inside it (protontricks had shared every
@@ -561,7 +579,7 @@ helper beside a game (its install-script evaluator, `console_log.txt`):
   it in `PRESSURE_VESSEL_FILESYSTEMS_RW`, after any the player set: the
   compatdata folder, the Proton's folder, every Steam installation and
   library folder (`libraries`), and the program's own (Questlog's folder,
-  which holds `proton-stream/questlog.exit`; `questlog_ctl.exe`'s).
+  which holds the exit file in `proton-stream`; `questlog_ctl.exe`'s).
   Folders under `/usr` are left out: the container reserves `/usr` and
   warns about them, and showed a Proton in `/usr/share/steam` anyway.
   Checked with a `/games` folder: listed and writable inside once named.
@@ -774,8 +792,9 @@ upstream Wine included. Trace: `set_foreground_window hwnd <icon window> …
 (`a2qlinux/tray.py`, `QSystemTrayIcon`, which KDE serves as a
 StatusNotifierItem; Qt falls back to an XEmbed tray icon on X11 desktops
 without a StatusNotifierItem host). Its menu is drawn by the desktop, outside
-Wine's foreground rules. The tray process only prints `open` or `quit` on stdout; class `Tray`
-in `a2qlinux/launcher.py` reads that into `Requests`. The menu's first line,
+Wine's foreground rules. The tray process prints `open`, `restart` or
+`quit` on stdout. Class `Tray` in `a2qlinux/launcher.py` reads that into
+`Requests`. The menu's first line,
 greyed out, and the tooltip carry A2Qlinux's version (§12, "Shown
 version"). The other direction is one kind of line on its stdin: `news
 <short>\t<full>` puts a second greyed-out line in the menu (the short text,
@@ -889,26 +908,30 @@ indicator for each. Questlog records nothing (no `getUserMedia` in its
 code); the only way to avoid the probe would be to take sound from it, so
 it is left alone.
 
-If the tray process ends by itself, or the launcher ends while Questlog runs
-(Ctrl+C, an error), the launcher runs `show-tray` so that Questlog can always
-be quit (I3).
+If the tray process ends by itself, or the launcher ends while its Questlog
+runs (Ctrl+C, an error), the launcher tries `show-tray` so that Questlog
+can still be quit (I3).
 
 ### 6.3 Opening Questlog's window
 
-Left click or "Open Questlog" runs `show_questlog_window`. It starts Questlog
-a second time with the same launch command. Questlog's `second-instance`
-handler shows the running copy's main window, and the second copy exits.
-Wine does not let Questlog take the focus (same rule as §6.2), so
-`activate_questlog_window` then finds the window in `_NET_CLIENT_LIST` by
-title `Questlog` and a `_NET_WM_PID` that is one of Questlog's processes.
-It asks KWin to activate it (`xdotool windowactivate`, i.e.
-`_NET_ACTIVE_WINDOW`). This took about 3 s while the second start went through
-`protontricks-launch`; not measured since (§5.3).
+Left click and "Open Questlog" call `show_questlog_window`. If
+`find_questlog_window` finds a managed window by title and Questlog PID,
+`xdotool windowactivate` raises it. For a hidden window, the launcher
+checks for a multithreaded main process before starting a second instance
+to trigger Electron's `second-instance` handler. Further open requests
+share the same handover until it finishes. If only helpers remain, the
+launcher skips the handover. If the main process exits during a handover,
+the second instance could still start up on its own. `WindowHandover.finish`
+cancels window activation and allows five seconds for that invocation to
+exit. If a handover takes longer during shutdown, the launcher first asks
+the original Questlog to close. Only then can it treat a late main process
+as an orphan (§6.11). It keeps both locks until the handover finishes,
+before releasing Steam, relaunching Questlog or rolling back an update.
 
 ### 6.4 Quitting Questlog
 
-Questlog's only clean quit is its own tray menu's Quit (`app.quit()`). From
-outside, the only way to end it is a Windows session end. Electron 44 handles
+Questlog's own tray menu's Quit calls `app.quit()`. To end Questlog from
+outside, A2Qlinux sends a Windows session end. Electron 44 handles
 `WM_ENDSESSION` in `native_window_views_win.cc` by emitting `session-end` and
 then calling `TerminateCurrentProcessImmediately`, skipping its normal quit,
 where Questlog flushes pending data. Questlog writes that data on its own at
@@ -920,18 +943,25 @@ ends Questlog `SAVE_WAIT` (10.5 s) after the last game data reached it, not
 after the click. The launcher knows when that was: every packet passes
 through its bridge, and `pump_records` stamps the time
 (`status["last_packet"]`). Without the game, or with the game closed for
-10.5 s, nothing is pending and Questlog ends at once, in about 1 s. With the
-game running, packets keep arriving, so the quit takes up to 10.5 s:
+10.5 s, nothing is pending and Questlog usually ends in about 1 s. With the
+game running, the save delay can reach 10.5 s. A hung window or a pending
+handover can add to this time.
 
 ```
  "quit" ---> tray-off (+ close-window if the end is not immediate:
                |       Questlog hides, keeps running)
                |  until SAVE_WAIT after the last game data (0 if long ago)
                v
+             cancel window activation, allow handover 5 s (§6.3)
+               |
              questlog_ctl.exe end-session      (WM_QUERYENDSESSION,
                |                                 WM_ENDSESSION -> its main
                v                                 window only)
-             wait_for_questlog_exit (QUESTLOG_QUIT_WAIT = 20 s, then SIGTERM)
+             wait_for_questlog_exit (20 s, then targeted signals, §6.11)
+               |
+             finish pending handover and confirm launch exit (§5.1)
+               |
+             release Steam if the game has ended (§6.7)
                |
                +-- an "open"/"keep" arrived meanwhile --> start Questlog again
                +-- otherwise --> launcher ends
@@ -953,9 +983,17 @@ game running, packets keep arriving, so the quit takes up to 10.5 s:
   second start only shows its window (`second-instance`), and its other
   `app.quit()` is the Quit item of its own tray menu, drawn by Electron's
   own menu code and so not reachable by a window message.
-- `end-session` goes to Questlog's main window only. The game and other
-  programs receive nothing (I2), unlike `wineboot -e`, which ends every
-  program in the session.
+- For tray and window commands, the launcher samples the time before
+  checking process ownership (§6.11). It passes that time to
+  `questlog_ctl.exe` as `--before=<FILETIME>`. The helper checks creation
+  times with `GetProcessTimes` and skips newer processes, so a delayed
+  command cannot act on a replacement. Both `close-window`
+  and `end-session` require a verified main process on Linux and
+  exactly one matching window in Wine. It must belong
+  to `Questlog.exe`, have the title `Questlog`, be unowned and activatable,
+  and lack both the topmost and tool window styles. It may be hidden.
+  With zero or multiple matches the helper reports the count and sends
+  no message.
 - Measured in the prefix and in a throwaway prefix: Questlog and all its
   processes are gone about 0.1 s after `end-session`.
 - An "open" (`SIGUSR1`, tray) or "keep" (`SIGUSR2`, Steam) during the wait
@@ -963,17 +1001,41 @@ game running, packets keep arriving, so the quit takes up to 10.5 s:
   shown. Once `end-session` has been sent, such a request makes the launcher
   start Questlog again on the same bridge after it has gone.
 
-`after_game = "close"` (§13) or `--close-with-game` uses `close_questlog`
-instead: `wineboot -e` `GAME_EXIT_GRACE` seconds (setting `after_game_delay`,
-15 by default) after `AION2.exe` has gone, by which time nothing is left
-but Questlog. It was written before `questlog_ctl.exe` existed and is kept for
-that case. `wineboot -e` must never be sent while the game runs or is
-starting (§5.2).
+"Restart Questlog" uses the same save delay and sends `end-session` to
+Questlog alone. Open and keep requests leave a restart in progress. If
+Proton is still starting Questlog, the launcher keeps both locks and
+waits for a process to close or a confirmed exit. This also applies
+when Steam is waiting for Questlog, after the game ends and when
+moving to a fresh session. If the main process disappears before
+`end-session` can reach it, the launcher handles the exit as unexpected
+even if a renderer survives or the exit marker arrives late (§6.6).
+The launcher remembers the first multithreaded main process seen by the
+startup check or by Open, even before its renderer appears. It checks
+that process again after waiting for a
+window request. A new main from that request cannot stand in for the one
+that crashed. It waits for the command to finish (§5.1) and verifies that the old
+processes are gone. A tray restart reuses the bridge, skips Steam helper
+cleanup and clears the previous game's automatic close deadline.
+If the request arrives as Questlog crashes or while the launcher cleans
+up a surviving renderer, the launcher finishes cleanup, stops the old tray
+and drains its requests before deciding whether to exit. A queued restart
+then starts Questlog once, after any update rollback (§6.6).
 
-After either way of ending Questlog with the game gone,
-`release_steam_after_questlog` waits up to `SESSION_END_WAIT` for the Wine
-session to close and ends any `steam.exe` of the game left over (§6.7, step
-3b). Without that, a quit in the two seconds before the launcher releases
+`after_game = "close"` (§13) or `--close-with-game` waits
+`GAME_EXIT_GRACE` seconds (setting `after_game_delay`, 15 by default)
+after `AION2.exe` has gone. This path and the fallback before Play (§5.2)
+use the same targeted `end-session` and process checks. Other programs
+can still be running in the prefix, so the launcher never uses
+`wineboot -e`, which would end the entire session.
+
+After a quit or automatic close, the launcher finishes any outstanding
+window handover and confirms the original launch has ended before calling
+`release_steam_after_questlog`. It waits up to `SESSION_END_WAIT` for the
+Wine session to close and checks which original `steam.exe` processes remain
+(§6.7, step 3b). This also applies if Questlog crashes during shutdown.
+Requests stay queued while the launcher waits for the exit marker and
+cleanup. A new open, keep or restart request reopens Questlog.
+Without releasing the helper, a quit in the two seconds before the launcher releases
 Steam after the game would leave Steam showing AION 2 as running. While the
 game runs, or with no `steam.exe` of the game left, it does nothing and does
 not wait.
@@ -991,9 +1053,13 @@ switched off (§6.6), and the session end would skip it anyway.
 ### 6.5 Signals between the menu entry and the launcher
 
 `a2qlinux/desktop.py` is what the menu entry, the desktop icon and
-`a2qlinux-steam` run. If no launcher holds the lock, it opens
-`a2qlinux/launcher.py` in a terminal window, the status window
-(`terminal_command`, §14). Otherwise it signals the PID read from the lock file
+`a2qlinux-steam` run. If no launcher holds the folder's lock, it starts
+`python -m a2qlinux.launcher` in a status window by default
+(`terminal_command`, §14). With `show_terminal = false` it directly executes
+the same command. Both modes keep the launcher in the foreground of its
+service. If another folder's launcher holds the prefix lock, the new
+launcher stops (I1). If the folder's lock is held, the desktop entry
+signals the PID from the lock file
 (`launcher_pid`), after checking that the process's command line is the
 launcher's, so a stale or reused PID is never signalled: it contains
 `a2qlinux.launcher` (`python -m a2qlinux.launcher`, as the menu entry starts
@@ -1076,16 +1142,22 @@ section).
      A version installed and then rolled back because it did not start
      (`rollback`, marked `rolled_back`) stays refused for every A2Qlinux:
      that verdict came from running it, not from the checks.
-3. **`install_staged`**, called by `start_questlog` before every Questlog
+3. **`install_staged`**, called by `prepare_questlog` before every full Questlog
    launch: if a version that fits is staged, the Questlog folder is renamed
    to `<folder>-<old version>`, the staged files take its place, and
-   `proton-stream` moves across. The launcher's lock is an open file and
-   moves with it, so it stays held. One backup is kept: the previous one
+   `proton-stream` moves across with its locked file and bridge fingerprint.
+   The prefix lock stays held throughout. One backup is kept: the previous one
    made by A2Qlinux is deleted, recorded in `proton-stream/questlog-backup.json`.
    Folders A2Qlinux did not make are never deleted.
-4. **Trial:** if the just-installed Questlog ends within `UPDATE_TRIAL`
-   (60 s) of its start, `rollback` puts the backup back, marks the version as
-   not fitting, notifies the user and starts the previous version.
+4. **Trial.** The launcher records the time when it observes Questlog
+   exit, before waiting for a handover or cleaning up leftover processes.
+   An unexpected exit before `UPDATE_TRIAL` (60 s) expires triggers a
+   rollback even if cleanup takes the total time past 60 seconds.
+   This includes a crash before `end-session` during a restart, a Steam
+   launch or an automatic close. An explicit quit suppresses rollback.
+   Once cleanup succeeds, `rollback` restores the backup and marks the
+   version as unsuitable. The launcher notifies the user and starts the
+   previous version.
 
 A busy lock (`BUSY`) keeps an install from meeting a half-written stage; an
 install that finds a stage in progress waits for a later start.
@@ -1221,7 +1293,13 @@ with the session's services (`explorer.exe`, `services.exe`, `winedevice.exe`,
 `--close-with-game`) or a quit is in progress. Every 0.5 s once `AION2.exe`
 is gone, `game_launch_state` reads the process table (`process_table`),
 walks up from the game's `steam.exe` to Steam's `reaper`, and looks at
-everything below it. `AfterGame` turns the answer into an action:
+everything below it. Before either path sends SIGTERM to `steam.exe`,
+the launcher opens a pidfd and rechecks the helper's name, user, app ID
+and prefix. It verifies the locked directory's identity and resolved path
+again before sending the signal. Conflicting app IDs or paths rule out the helper. A running
+`AION2.exe` blocks the signal unless it clearly belongs to another prefix.
+
+`AfterGame` chooses among four actions.
 
 - **`release`** — below the reaper, no `wineserver` and no Windows program
   besides `steam.exe`. Once that has held for `RELEASE_SETTLE` (2 s; a game
@@ -1242,24 +1320,25 @@ everything below it. `AfterGame` turns the answer into an action:
   skips Questlog's own save; with the game closed that is about 10.5 s after
   it closed.
   1. `find_questlog_window` records whether Questlog's main window is shown.
-  2. `move_to_fresh_session`: `questlog_ctl.exe end-session`, then
-     `wait_for_questlog_exit`.
+  2. The launcher closes Questlog (§6.4), finishes any pending window
+     handover and confirms the original launch has ended (§5.1).
   3. It waits up to `SESSION_END_WAIT` (30 s) until `wine_session_running`
      finds no `wineserver` for the prefix (by `WINEPREFIX`, else
      `STEAM_COMPAT_DATA_PATH/pfx`). If another program keeps the session
      open (a second meter, say), this is logged, since Steam then stays
      "running" because of that program, and step 4 follows without step 3b.
   3b. `end_game_steam_helper` (through `release_steam_after_questlog`, also
-     used after a quit, §6.4): any `steam.exe` with the game's app id still
-     alive at this point gets SIGTERM. Observed with the real game: the
+     used after a quit, §6.4) considers only helpers present before the
+     wait and still verified afterwards. Observed with the real game: the
      session's wineserver had exited, yet `steam.exe` slept on in the kernel
      (all three threads in `ntsync_schedule`: Proton's ntsync waits do not
      go through the server, so the server's exit does not wake them), and
      Steam showed the game running for hours.
-  4. `start_questlog(hidden=not shown)` starts Questlog again on the same
-     bridge, with Questlog's own `--hidden` switch if its window was not
-     shown. It runs in a session of its own, so the next game joins that one
-     and ends with `release`.
+  4. The launcher handles requests queued during the move. Quit cancels
+     the relaunch. Open or Restart brings Questlog back once with its
+     window visible. Otherwise `start_questlog` preserves the old window
+     state with `--hidden` if needed, including on Steam's `keep` request.
+     The new session uses the same bridge.
 - **`free`** — no `steam.exe` of the game is left (Stop was pressed in Steam,
   say). Nothing to do.
 
@@ -1427,8 +1506,8 @@ The watch answers once per start:
 
 | Answer | When | What follows |
 |---|---|---|
-| `up` | any process with `--type=` is there | nothing; the count of hung starts goes back to 0 |
-| `retry` | the same stuck copy has lasted `STUCK_WAIT` (3 s), or no process with `--type=` came within `START_WAIT` (30 s) | Questlog is ended and started again on the same bridge, hidden if the hung start was |
+| `up` | a multithreaded main process and a helper with `--type=` are present | nothing; the count of hung starts goes back to 0 |
+| `retry` | the same stuck copy has lasted `STUCK_WAIT` (3 s), or the main process and a helper have yet to appear within `START_WAIT` (30 s) | Questlog is ended and started again on the same bridge, hidden if the hung start was |
 | `give-up` | as `retry`, for the `START_ATTEMPTS`-th (2nd) start in a row | Questlog is ended, a notification is shown, the launcher ends with code 1 |
 
 Both waits count from the moment Questlog's main process appears, not
@@ -1442,7 +1521,8 @@ from a slow start (a cold disk after a reboot, heavy swapping), whose
 length has not been measured, and too short a wait would end a healthy
 start twice and then give up.
 
-`end_hung_questlog` sends SIGTERM to all of Questlog's processes, stuck
+`end_hung_questlog` uses the ownership checks and PID file descriptors
+of §6.11 to send SIGTERM to this launcher's Questlog processes, stuck
 copies included, and SIGKILL to any still there after `HUNG_END_WAIT`
 (5 s). Questlog has got no game data yet, so nothing is waiting to be
 saved. The session end of §6.4 is not used: sent to a Questlog that was
@@ -1583,34 +1663,56 @@ is a scope of its own (§5.1) and runs on. Its bridge is gone, its own
 tray icon was hidden by `hide-tray` (§6.2), and ours ended with the
 launcher.
 
-**Behaviour.** A launcher that has taken the lock (I1) looks at the
-running Questlog's environment (`running_questlog_state`):
+**Ownership.** With both locks held (I1), `QuestlogSession` checks each
+surviving Questlog process against this prefix and the previous bridge
+for this Questlog folder. The prefix comes from `WINEPREFIX` or
+`STEAM_COMPAT_DATA_PATH/pfx`, following symlinks. A Steam app ID alone
+cannot establish ownership. The SHA-256 fingerprint of the complete
+`QUESTLOG_PROTON_BRIDGE` value must match `proton-stream/.bridge-id`.
+The launcher writes only the fingerprint and keeps the token in memory.
 
-| Found | Meaning | What the launcher does |
-|---|---|---|
-| no Questlog | — | starts it |
-| `QUESTLOG_PROTON_BRIDGE` set (`orphaned`) | started by a launcher that has ended, since none other can run | `end_orphaned_questlog`, then starts it |
-| not set (`outside`) | started without A2Qlinux | stops: "already running in the game prefix without the capture bridge" |
+If a process disappears during the check, the launcher drops that PID.
+If any surviving process cannot be matched, even one whose environment
+cannot be read, the launcher leaves the whole set alone and asks the
+player to close the other Questlog. This includes
+mixed bridges, a missing or invalid fingerprint and a copy left by an
+older A2Qlinux that never wrote one.
 
-`end_orphaned_questlog`, in order:
+**Pending commands.** A surviving `runinprefix` command for Questlog in
+this prefix or an unknown one blocks startup even from a different
+Questlog folder and without a matching fingerprint. This check also
+covers the scope, runtime and shell before Proton starts. It grants no
+permission to close a process. Once the shell writes the exit status or
+the launcher consumes the marker (§5.1), a surviving runtime can keep
+serving the game without blocking a restart. `QuestlogSession.require_idle`
+checks before and after file preparation and before rollback. The launcher
+records the new fingerprint immediately before launching Questlog and uses
+it for restarts and cleanup.
+
+**Cleanup.** After a launch ends and when recovering a previous run,
+`clean_up_after_exit` allows two seconds for processes to exit. If only
+helpers remain, it stops those directly. If the main process survives,
+`end_orphaned_questlog` gives it time to save first.
 
 1. Logs `Questlog is still running from an A2Qlinux that has ended (its
    status window was closed?) … Closing it in 10 s, once it has saved,
    and starting it again.`
 2. Waits `SAVE_WAIT` (10.5 s): Questlog saves every 10 s, so what it
    received before its bridge went away is written.
-3. Sends `end-session` to Questlog's main window (§6.4); the game is not
-   touched. When that fails (a hung window does not answer
+3. Rechecks ownership after the wait and sends `end-session` to Questlog's
+   main window (§6.4). When that fails (a hung window does not answer
    `SMTO_ABORTIFHUNG`), it logs `Questlog did not take the session end`
    and goes on.
-4. `wait_for_questlog_exit` waits `QUESTLOG_QUIT_WAIT` (20 s) for
-   `Questlog closed.`, else stops the processes with SIGTERM.
-5. Waits up to `ORPHAN_EXIT_FILE_WAIT` (5 s) for the old launch to write
-   `questlog.exit`. `launch_questlog` deletes that file before its own
-   launch; written after that, it would read as the new Questlog's end.
-6. If a `Questlog.exe` still runs, stops with "could not be closed";
-   otherwise the start continues as usual (`Capturing on …`, `Starting
-   Questlog …`).
+4. `wait_for_questlog_exit` gives Questlog 20 seconds to exit. For
+   remaining processes, `signal_questlog` opens a PID file descriptor,
+   rechecks the executable, user, game prefix and bridge fingerprint,
+   and sends SIGTERM through that descriptor. After five seconds it
+   repeats the checks and sends SIGKILL only to survivors from the same
+   set. Pinning the process with a pidfd protects against PID reuse
+   between the check and the signal.
+5. Any surviving Questlog process blocks a new launch. Within a running
+   launcher, the previous launch must also have reported its exit (§5.1)
+   and any hidden window handover must be finished (§6.3).
 
 The previous run's `questlog.log`, with the orphan's output, is kept as
 `questlog.log.1` (§9). Checked on this desktop (13 November 2026): SIGHUP
@@ -1855,6 +1957,56 @@ overlays go topmost and when to show the mouse cursor for them, so a fake
 answer there reaches the overlays. The fitting change is in Questlog:
 skip the hiding while the main window is topmost or above the game.
 
+### 6.14 White window frame
+
+On Omarchy with Proton Experimental and Questlog 0.1.65, disabling Wine's
+X11 decorations for Questlog restored its clipped top bar but exposed a
+four-pixel white frame along the sides and bottom. With `borderless_window`
+enabled, the launcher passes `--borderless` to the existing `hide-tray`
+command (§6.2) on every fresh launch, including a tray restart. The
+launcher checks that the original launch and its processes still exist.
+The `--before` argument carries a Windows FILETIME sampled before that
+check. The helper ignores processes created after that instant, including
+those started while Proton was still launching the helper.
+
+After handling the icon, the helper waits up to ten seconds for exactly
+one `Chrome_WidgetWin_1` matching the main window checks (§6.4). The
+window can be hidden. It must still have both `WS_CAPTION` and
+`WS_THICKFRAME`. Removing both and calling `SetWindowPos` with
+`SWP_FRAMECHANGED` preserves the outer size, position, stacking order and
+activation. Questlog draws its own top bar. Electron can still reserve a
+thin margin on three sides, measured at three pixels on this setup.
+
+After the style change, `questlog_ctl.exe` compares the client area with
+the outer rectangle in physical pixels. It reports Wine's X11 window ID
+(`__wine_x11_whole_window`) and the margin only when the top edges coincide
+and the other three insets are equal. Without that property or a matching
+layout, the frame removal still works and the launcher skips colouring.
+The helper can also measure an already frameless window. If it starts
+minimized or maximized, the X11 watcher requests a fresh measurement via
+`window-margin` once the window returns to its normal state. It checks
+the window ID and owner again before using that result.
+
+`a2qlinux/frame.py` runs in the existing tray helper thread for margins
+of one to eight pixels. It checks the X window's title and PID against
+the current launch and skips unmanaged, hidden, maximized and fullscreen
+windows. X11 copies the first and last client columns outwards, then the
+last row downwards, including the corners. The sidebar, page and top bar
+can all have different colours. No image data leaves the X server.
+
+The X DAMAGE extension reports repaints, including changes to the theme.
+The thread batches events over 150 ms and acknowledges damage after the
+copies, so its own updates do not trigger another repaint. It sleeps
+between events and closes its display when the window is destroyed.
+
+Without `WS_THICKFRAME`, Wine under XWayland set both the minimum and
+maximum in `WM_NORMAL_HINTS` to the current size. This prevented tiling.
+On Hyprland 0.57 a `no_max_size` rule for the main window restored resizing
+and tiling (see [White window frame](USING.md#white-window-frame)).
+
+The helper logs the result separately from the tray operation. It changes
+only the current window's style and writes no registry settings.
+
 ## 7. Failure modes
 
 | Symptom | Cause | Where to look |
@@ -1882,7 +2034,9 @@ skip the hiding while the main window is topmost or above the game.
 | two Questlog tray icons, or `hide-tray: … not found` | `hide-tray` failed; up to 0.10.0 always on GE-Proton with KDE's tray, whose icons live in Questlog's own process (§6.2) | status window, `Questlog control:` lines: what Questlog's process answered, whether Wine's tray window exists, which icon ids the host window has (§6.2) |
 | "Aion 2's traffic can't be read" before logging in | §7.3, harmless | — |
 | "A2Qlinux is already running in another window" | second launcher refused (I1) | use the running one |
-| "Questlog is already running in the game prefix without the capture bridge" | Questlog started outside A2Qlinux | quit it from its own tray icon |
+| "Another A2Qlinux is using the game's Wine prefix" | the prefix lock is held, possibly by a launcher using another Questlog folder (I1) | use the existing launcher |
+| "Questlog is running outside this launcher or its ownership could not be verified" | at least one process cannot be matched to the saved bridge and prefix (§6.11) | [close the previous copy](TROUBLESHOOTING.md#closing-a-previous-copy) |
+| "Another copy will not be started" | a Questlog process survived cleanup or a Proton command is still pending (§6.11) | check the preceding message in `launcher.log` and [close the previous copy](TROUBLESHOOTING.md#closing-a-previous-copy) |
 | Tracker Map overlay blank, and no fights in the meter ("Detecting character…"), after restarting Questlog mid-game | Questlog learns the character (`self`) and its zone only from the login (`Login_RS`) and map-enter (`PrepareEnterMap_NT`) packets; it flags the gap itself once positions or damage arrive for 5 s without a known character. The same on Windows | change zone, or log back in. Replaying earlier traffic from the launcher was rejected: without decoding it, only the whole stream since the connection began could be replayed, and Questlog would count old fights again and upload them again |
 | Questlog's main window black while the game is in front (thumbnails, or over the game); back at once on a click or Alt+Tab | Questlog hides its main window's contents while the game is the foreground window and covers it (§6.13) | none; not a fault |
 | Black Market Cards (and the overlay controls icon) never show over the full-screen game; Alt+E only flashes | Questlog older than 0.1.59, or a later one that brought the old HUD back: the desktop keeps the game above Questlog's full-screen HUD (§6.8) | update Questlog; on Plasma 6, `a2qlinux-setup --kde-overlays`; elsewhere none |
@@ -1933,8 +2087,8 @@ connection. The first game packet clears it.
 
 Chromium renames its processes (`CrBrowserMain`, `CrGpuMain`, …), so
 `pgrep -x Questlog.exe` finds nothing. `program_name` in `a2qlinux/launcher.py`
-reads the Windows path from `argv[0]`, and `game_processes` keeps only
-processes whose environment points at the game's prefix. Never use
+reads the Windows path from `argv[0]`. For recovery, `QuestlogSession`
+also checks the prefix and bridge (§6.11). Never use
 `wineserver -k` in the prefix: it ends the game too.
 
 ### 7.5 Questlog's installer under Wine
@@ -2007,7 +2161,8 @@ one** — §6.4.
 | launcher, bridge, quit logic, updates, Steam verb switch | `python3 -m unittest` in the repository root (no built Windows parts needed; CI runs `bash bridge/build.sh` and the tests on every push, §12); the update tests build a fake installer with `7z` and run feed → download (`file://`) → checks → swap → rollback, and the first installation (`install_fresh`), offline |
 | DLL against a live bridge | `bridge/tests/bridge_client_test.exe [<local address>]` in a throwaway prefix, with a running `BridgeServer` (with `Captures`, for real traffic), `WINEDLLOVERRIDES=wpcap=n` and `QUESTLOG_PROTON_BRIDGE` from `environment_value()`; it opens the device with that address, as Questlog does, or the first one; report in `C:\bridge_client_test.txt` (devices, link type, packets, delay) |
 | window-order guard | copy `bridge/tests/zorder_guard_test.exe` and `a2qlinux/bin/wpcap.dll` to an empty folder, then `WINEPREFIX=<throwaway> xvfb-run -a wine zorder_guard_test.exe 'Z:\<folder>\wpcap.dll'`; prints the order before and after, `PASS`/`FAIL` |
-| `questlog_ctl.exe` by hand | `python -c 'from a2qlinux import launcher as l, proton; w = proton.Wine(l.game_prefix(l.APPID), l.steam_roots()); w.choose(); l.run_ctl(w, "hide-tray", l.Path("/dev/null"))'` in A2Qlinux's environment (or `show-tray`, `close-window`, `end-session`); the shipped `run_ctl` on the game's Proton, as the launcher runs it |
+| prefix and process checks (§5.3, §6.11) | `tests/test_proton.py`, `tests/test_prefix_scope.py` and `tests/test_session_ownership.py` cover changed links, multiple libraries, locks, pending commands, bridge matching and helper timestamps. |
+| recovery and restarts (§6.4, §6.7) | `tests/test_questlog_recovery.py`, `tests/test_crash_events.py`, `tests/test_close_timing.py` and `tests/test_session_migration.py` simulate delayed starts and exits, a surviving renderer, update trials and requests during a change of Wine session. |
 | `questlog_ctl.exe` without the game prefix | Questlog in a throwaway prefix: `wine Questlog.exe --no-sandbox --disable-gpu` under `xvfb-run`, then the commands through `wine` |
 | who owns the game connection | `tools/tcp_owner_probe.exe` in the prefix |
 | Questlog watch and register (§12) | `tests/test_questlog_watch.py` (offline CDN, `gh` replaced by a recorder: a fit opens nothing, a refusal opens one issue and a second pass does nothing, an issue already on GitHub gets a comment, newer checks close it, `--version` records a computed checksum); a real pass without touching GitHub: `python3 -c "from tools import questlog_watch as w; w.watch('/tmp/r.json', run=lambda *a: print('gh', a[:2]) or '[]')"` in the repository root; on GitHub, `gh workflow run questlog-watch.yml`, then the run's log and the register on the branch `questlog-versions` |
@@ -2097,7 +2252,9 @@ safe at any time, the game running or not. In order:
 5. What runs now: the launcher (`launcher_running`, `launcher_pid`),
    Questlog and whether it carries `QUESTLOG_PROTON_BRIDGE` (one that does
    not was started outside A2Qlinux: it gets no traffic, and the game waits
-   for it, §5.1), and the game.
+   for it, §5.1), and the game. The diagnosis reports the presence of the
+   bridge variable. The launcher separately checks its fingerprint and
+   the prefix before recovery (§6.11).
 6. On Plasma 6, whether the KDE overlays are installed (§6.8); either way
    is `ok`, and when they are, the line says they can be removed.
 7. Whether the prefix has the command for Questlog's Open Folder buttons
@@ -2275,9 +2432,9 @@ processes was left at the first look, 0.1 s later.
 
 ## 11. Open questions
 
-1. Does "Quit Questlog" while the game runs leave the game unaffected? It
-   should: `end-session` reaches only Questlog's window. Not yet observed with
-   the game.
+1. Quitting Questlog during play left the game running in the test
+   described in §5.1. The checks for a delayed launch and a pending
+   handover are covered by simulated launches (§9).
 2. Does Questlog keep its upload queue to questlog.gg (every 60 s) only in
    memory? If so, the wait before the session end does not drain it.
 3. Questlog's desktop notifications for alerts do not work under Wine:
@@ -2482,8 +2639,10 @@ not name.
 | Setting | Default | Replaces | Read by |
 |---|---|---|---|
 | `questlog_dir` | `~/Games/Questlog` | the `QUESTLOG_DIR` default; outside home, `/mnt`, `/opt`, `/srv`, `/run/media` and Steam's libraries Questlog cannot join a game started first (§5.3) | launcher (`--exe`), `a2qlinux.desktop` (lock file), `a2qlinux-steam`, `a2qlinux-setup` |
+| `show_terminal` | `true` | — | desktop entry (§6.5), setup and launcher notifications |
+| `borderless_window` | `false` | — | launcher and `questlog_ctl.exe`, §6.14 |
 | `interface` | `""` (every interface) | — | launcher (`--interface`, repeatable): a name or a list of names limiting `Captures` (§4.3) |
-| `after_game` | `"keep"` | — | launcher: §6.7 (`"keep"`) or `close_questlog` (`"close"`) |
+| `after_game` | `"keep"` | — | launcher, §6.7 (`"keep"`) or §6.4 (`"close"`) |
 | `after_game_delay` | `15`, at least 10.5 | `GAME_EXIT_GRACE` | launcher, with `after_game = "close"` only |
 | `auto_update` | `true` | — | launcher, §6.6 |
 | `update_check_hours` | `6`, at least 0.25 | `UPDATE_CHECK_EVERY` | launcher, §6.6 |

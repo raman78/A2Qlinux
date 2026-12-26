@@ -2,6 +2,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from a2qlinux import launcher as q
 
@@ -84,6 +85,44 @@ class InstallFocusDllTest(unittest.TestCase):
         self.assertIn("bridge/build.sh", self.logged[-1])
 
 
+class WindowFrameTest(unittest.TestCase):
+    def test_a_failed_start_cannot_attach_to_the_next_window(self):
+        session = mock.Mock()
+        session.pids.side_effect = [{234}, {345}]
+        with mock.patch.object(q.threading, "Thread") as thread, mock.patch.object(q.time, "sleep"):
+            q.hide_questlog_tray_icon(session, None, borderless=True)
+            thread.call_args.kwargs["target"]()
+            session.wine.command.assert_not_called()
+
+    def test_only_follow_the_measured_window_when_enabled(self):
+        result = mock.Mock(stdout=b"hide-tray: hidden\nborderless: X11 window 32, margin 3.\n", returncode=0)
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(q.time, "sleep"), mock.patch.object(q, "log"), \
+                mock.patch.object(q.threading, "Thread") as thread, \
+                mock.patch.object(q.subprocess, "run", return_value=result), \
+                mock.patch.object(q.frame, "watch", side_effect=OSError("display closed")) as watch:
+            for enabled in (False, True):
+                q.hide_questlog_tray_icon(mock.Mock(**{"pids.return_value": {234}}), Path(tmp) / "questlog.log", borderless=enabled)
+                thread.call_args.kwargs["target"]()
+                if not enabled:
+                    watch.assert_not_called()
+            watch.assert_called_once_with(32, 3, {234}, mock.ANY)
+            self.assertIn("display closed", q.log.call_args.args[0])
+
+    def test_borderless_flag_uses_the_existing_tray_helper_only_when_enabled(self):
+        wine = mock.Mock()
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(q.time, "time_ns", return_value=1700000000123456789), \
+                mock.patch.object(q.time, "sleep"), mock.patch.object(q, "log"), \
+                mock.patch.object(q.threading, "Thread") as thread, \
+                mock.patch.object(q.subprocess, "run", return_value=mock.Mock(stdout=b"ok", returncode=0)):
+            for options, args in [({}, ()), ({"borderless": True}, ("--borderless",))]:
+                wine.reset_mock()
+                q.hide_questlog_tray_icon(mock.Mock(wine=wine, **{"pids.return_value": {234}}), Path(tmp) / "questlog.log", **options)
+                thread.call_args.kwargs["target"]()
+                wine.command.assert_called_once_with(q.CTL, "hide-tray", *args, "--before=133444736001234567")
+
+
 class QuitControlTest(unittest.TestCase):
     def setUp(self):
         self.control = q.QuitControl(save_wait=10.5)
@@ -105,6 +144,17 @@ class QuitControlTest(unittest.TestCase):
         self.control.handle("quit", 100.0, last_data=99.0)
         self.assertEqual(self.control.handle("quit", 105.0, last_data=104.0), [])
         self.assertTrue(self.control.due(109.5))
+
+    def test_restart_waits_for_saving_and_open_does_not_cancel_it(self):
+        self.assertEqual(self.control.handle("restart", 100, last_data=99), ["tray-off"])
+        self.assertTrue(self.control.restarting)
+        self.assertEqual(self.control.handle("open", 101), [])
+        self.assertEqual(self.control.handle("keep", 102), [])
+        self.assertFalse(self.control.due(109.4))
+        self.assertTrue(self.control.due(109.5))
+        self.control.reset()
+        self.assertFalse(self.control.restarting)
+        self.assertFalse(self.control.quitting)
 
     def test_open_while_quitting_calls_the_quit_off_and_shows_the_window(self):
         self.control.handle("quit", 100.0, last_data=99.0)
@@ -134,6 +184,94 @@ class RequestsTest(unittest.TestCase):
         self.assertEqual(requests.take(), ["quit", "open"])
         self.assertEqual(requests.take(), [])
 
+    def test_restart_from_the_tray_reaches_the_launcher(self):
+        requests = q.Requests()
+        process = mock.Mock(stdout=[b"restart\n"])
+        tray = q.Tray(requests)
+        tray.stopping = True
+        tray._read(process)
+        self.assertEqual(requests.take(), ["restart"])
+
+    def test_stop_drains_the_reader_after_the_tray_process_exits(self):
+        requests = q.Requests()
+        tray = q.Tray(requests)
+        ended = q.threading.Event()
+
+        def last_action():
+            if ended.wait(2):
+                yield b"restart\n"
+
+        process = mock.Mock(stdout=last_action())
+        process.wait.side_effect = lambda **kwargs: ended.set()
+        with mock.patch.object(q.subprocess, "Popen", return_value=process):
+            tray.start()
+            tray.stop()
+        self.assertFalse(tray.reader.is_alive())
+        self.assertEqual(requests.take(), ["restart"])
+
+
+class OpenWindowTest(unittest.TestCase):
+    def setUp(self):
+        self.launch = mock.Mock()
+        self.find = self.enterContext(mock.patch.object(q, "find_questlog_window", return_value=None))
+        self.activate = self.enterContext(mock.patch.object(q, "activate_questlog_window"))
+        self.run = self.enterContext(mock.patch.object(q.subprocess, "run"))
+        self.enterContext(mock.patch.object(q, "notify"))
+        self.enterContext(mock.patch.object(q, "log"))
+        self.states = self.enterContext(mock.patch.object(q, "questlog_process_states",
+                                                         return_value=[(101, False, 24), (102, True, 16)]))
+
+    def test_an_existing_window_is_raised_without_launching_another_copy(self):
+        self.find.return_value = 123
+        q.show_questlog_window(self.launch)
+        self.launch.assert_not_called()
+        self.assertEqual(self.run.call_args.args[0], ["xdotool", "windowactivate", "123"])
+
+    def test_a_failed_activation_or_handover_does_not_stop_the_launcher(self):
+        self.run.side_effect = OSError("no xdotool")
+        self.find.return_value = 123
+        self.assertIsNone(q.show_questlog_window(self.launch))
+        self.launch.assert_not_called()
+        self.find.return_value = None
+        self.launch.side_effect = OSError("cannot start Proton")
+        self.assertIsNone(q.show_questlog_window(self.launch))
+        self.launch.assert_called_once_with({101})
+
+    def test_a_failed_window_lookup_does_not_launch_a_second_copy(self):
+        self.find.side_effect = OSError("no X server")
+        self.assertIsNone(q.show_questlog_window(self.launch))
+        self.launch.assert_not_called()
+
+    def test_a_renderer_without_a_main_process_cannot_accept_a_handover(self):
+        self.states.return_value = [(102, True, 16)]
+        q.show_questlog_window(self.launch)
+        self.launch.assert_not_called()
+
+    def test_a_hidden_window_is_shown_by_a_single_handover(self):
+        import threading
+        unblocked = threading.Event()
+        self.launch.return_value.wait.side_effect = lambda: unblocked.wait(2)
+        task = q.show_questlog_window(self.launch)
+        try:
+            self.assertIs(q.show_questlog_window(self.launch, task), task)
+        finally:
+            unblocked.set()
+            task.join(2)
+        self.launch.assert_called_once_with({101})
+        self.activate.assert_called_once_with(None, task.cancelled)
+
+    def test_a_slow_handover_is_reaped_without_reactivating_the_window(self):
+        session = mock.Mock(**{"pids.return_value": set()})
+        handover = q.WindowHandover(self.launch, session)
+        self.launch.wait.side_effect = [q.subprocess.TimeoutExpired("handover", 5), 0]
+        self.assertFalse(handover.finish())
+        self.assertTrue(handover.finish())
+        self.assertEqual(self.launch.wait.call_count, 2)
+        self.assertTrue(handover.cancelled.is_set())
+        self.launch.wait.side_effect = None
+        handover.run()
+        self.activate.assert_not_called()
+
 
 class SessionLockTest(unittest.TestCase):
     def test_lock_holds_our_pid_and_refuses_a_second_launcher(self):
@@ -158,6 +296,63 @@ class SessionLockTest(unittest.TestCase):
 FAKE_APPID = 999999901
 
 
+class LeftoverProcessTest(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.session = q.QuestlogSession(mock.Mock(prefix=self.home), self.home)
+        self.session.claim("127.0.0.1:1:test")
+
+    def test_a_delayed_launch_blocks_a_restart_even_without_any_visible_pids(self):
+        launch = mock.Mock()
+        launch.wait.side_effect = [q.subprocess.TimeoutExpired("Questlog", 5), 0]
+        with mock.patch.object(self.session, "pids", return_value=set()), mock.patch.object(q, "log"):
+            q.finish_previous_launch(launch, self.session)
+        self.assertEqual(launch.wait.call_count, 2)
+
+    def test_a_visible_process_blocks_restart_even_after_the_exit_marker(self):
+        with mock.patch.object(self.session, "pids", return_value={101}), self.assertRaises(RuntimeError):
+            q.finish_previous_launch(mock.Mock(), self.session)
+
+    def test_an_external_copy_appearing_during_the_save_delay_blocks_end_session(self):
+        with mock.patch.object(self.session, "pids", return_value={101}), \
+                mock.patch.object(self.session, "owns", return_value=False):
+            with self.assertRaises(RuntimeError):
+                q.run_ctl(self.session, "end-session", mock.Mock())
+        self.session.wine.command.assert_not_called()
+
+    def test_only_questlog_with_our_bridge_in_our_prefix_can_be_stopped(self):
+        self.enterContext(mock.patch.object(q, "APPID", FAKE_APPID))
+        children = []
+        try:
+            for name, prefix, bridge in [("Questlog.exe", self.home, "test"),
+                                         ("Questlog.exe", self.home, None),
+                                         ("Questlog.exe", self.home, "foreign"),
+                                         ("Questlog.exe", self.home / "other", "test"),
+                                         ("Questlog.exe", None, "test"),
+                                         ("Aion2.exe", self.home, "test")]:
+                env = {"SteamAppId": str(FAKE_APPID)}
+                if prefix:
+                    env["WINEPREFIX"] = str(prefix)
+                if bridge:
+                    env["QUESTLOG_PROTON_BRIDGE"] = "127.0.0.1:1:" + bridge
+                children.append(q.subprocess.Popen([name, "30"], executable="/usr/bin/sleep", env=env))
+            q.signal_questlog({child.pid for child in children}, q.signal.SIGTERM, self.session)
+            self.assertEqual(children[0].wait(timeout=2), -q.signal.SIGTERM)
+            self.assertTrue(all(child.poll() is None for child in children[1:]))
+        finally:
+            for child in children:
+                child.kill()
+                child.wait()
+
+    def test_a_survivor_after_termination_is_reported_instead_of_starting_twice(self):
+        with mock.patch.object(self.session, "pids", return_value={101}), \
+                mock.patch.object(self.session, "owns", return_value=True), \
+                mock.patch.object(q, "signal_questlog") as stop, mock.patch.object(q, "log"):
+            with self.assertRaises(RuntimeError):
+                q.wait_for_questlog_exit("saved", self.session)
+            self.assertEqual([call.args[1] for call in stop.call_args_list], [q.signal.SIGTERM, q.signal.SIGKILL])
+
+
 class GameSteamHelperTest(unittest.TestCase):
     """Only a steam.exe carrying the game's app id is ended."""
 
@@ -168,17 +363,30 @@ class GameSteamHelperTest(unittest.TestCase):
     def tearDown(self):
         q.APPID = self.saved_appid
 
+    def test_helper_in_another_prefix_is_ignored_even_with_the_same_app_id(self):
+        with mock.patch.object(q, "game_processes", return_value={"aion2.exe": set(), "steam.exe": {123}}), \
+                mock.patch.object(q, "process_environment", return_value={"WINEPREFIX": "/other"}), \
+                mock.patch.object(q.os, "pidfd_open", return_value=45), mock.patch.object(q.os, "close"), \
+                mock.patch.object(q.signal, "pidfd_send_signal") as send:
+            self.assertEqual(q.end_game_steam_helper("during a test", {123}, mock.Mock(prefix=Path("/pfx"))), 0)
+            send.assert_not_called()
+
     def test_ends_the_games_steam_exe_and_nothing_else(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        prefix = root / "pfx"
+        prefix.mkdir()
+        session = q.QuestlogSession(q.proton.Wine(prefix, []), root)
+
         def start(appid):
             return q.subprocess.Popen(["bash", "-c", "exec -a 'c:\\windows\\system32\\steam.exe' sleep 30"],
-                                      env={"SteamAppId": appid, "PATH": "/usr/bin:/bin"})
+                                      env={"SteamAppId": appid, "PATH": "/usr/bin:/bin", "WINEPREFIX": str(prefix)})
         ours, other = start(str(q.APPID)), start("12345")
         try:
             for _ in range(50):                           # until both have exec'd under the new name
                 if ours.pid in q.game_processes(q.APPID, ["steam.exe"])["steam.exe"]:
                     break
                 q.time.sleep(0.02)
-            self.assertEqual(q.end_game_steam_helper("in a test"), 1)
+            self.assertEqual(q.end_game_steam_helper("in a test", {ours.pid, other.pid}, session), 1)
             self.assertIsNotNone(ours.wait(timeout=5))
             self.assertIsNone(other.poll())
         finally:
@@ -271,6 +479,21 @@ class StartWatchTest(unittest.TestCase):
     GPU = (101, True, 20)
     STUCK = (102, False, 1)
 
+    def test_a_surviving_renderer_alone_is_not_a_healthy_start(self):
+        watch = q.StartWatch(wait=30)
+        watch.started()
+        self.assertIsNone(watch.check([self.GPU], 10.0))
+        self.assertEqual(watch.check([self.GPU], 40.0), "retry")
+
+    def test_handover_before_first_renderer_cannot_replace_the_original_main(self):
+        watch = q.StartWatch()
+        watch.started()
+        watch.check([self.MAIN], 0.0)
+        watch.check([(103, False, 20), self.GPU], 0.5)
+        self.assertEqual(watch.main_pids, {self.MAIN[0]})
+        watch.started()
+        self.assertFalse(watch.main_pids)
+
     def test_up_once_a_helper_process_is_there(self):
         watch = q.StartWatch(wait=30)
         watch.started()
@@ -347,7 +570,7 @@ class QuestlogProcessStatesTest(unittest.TestCase):
             "/proc/9/cmdline": "Z:\\Q\\Questlog.exe\0--no-sandbox\0--note=--type=x\0",
             "/proc/9/status": "Name:\tThreadPoolSingl\nThreads:\t1\n",
         }
-        q.game_processes = lambda appid, names: {"questlog.exe": {7, 8, 9}}
+        q.game_processes = lambda appid, names, prefix: {"questlog.exe": {7, 8, 9}}
         q._read = lambda path, limit=262144: files.get(path, "")
 
     def tearDown(self):
@@ -417,6 +640,72 @@ class QuestlogLaunchTest(unittest.TestCase):
         self.session_end.touch()
         self.assertEqual(launch.process.wait(timeout=10), 0)
 
+    def test_window_open_finishes_even_when_its_runtime_hosts_the_game(self):
+        launch = q.launch_questlog(self.exe, self.server, self.wine(), self.dir / "questlog.log")
+        task = q.WindowHandover(launch, mock.Mock())
+        try:
+            with mock.patch.object(q, "activate_questlog_window"):
+                task.start()
+                self.assertTrue(task.finish())
+                task.join(timeout=3)
+                self.assertFalse(task.is_alive())
+                self.assertEqual(launch.returncode, 7)
+                self.assertIsNone(launch.process.poll())
+        finally:
+            self.session_end.touch()
+            launch.process.wait(timeout=5)
+
+    def test_a_surviving_shell_can_still_start_after_the_outer_command_exits(self):
+        wine = self.wine()
+        with mock.patch.object(q.subprocess, "Popen") as start:
+            start.return_value.poll.return_value = start.return_value.returncode = 42
+            launch = q.launch_questlog(self.exe, self.server, wine, self.dir / "questlog.log")
+        args = start.call_args.args[0]
+        child = "\0".join(args[args.index("/bin/sh"):])
+        real_read = q._read
+
+        def read(path, limit=262144):
+            if str(path) == "/proc/123/cmdline":
+                return child
+            if str(path) == "/proc/123/status":
+                return f"Uid:\t{q.os.getuid()}\nState:\tS\n"
+            if str(path) == "/proc/123/environ":
+                return f"STEAM_COMPAT_DATA_PATH={wine.prefix.parent}\0"
+            return real_read(path, limit)
+
+        with mock.patch.object(q.os, "scandir", return_value=[Path("123")]), \
+                mock.patch.object(q, "_read", side_effect=read):
+            self.assertIsNone(launch.poll())
+            self.assertEqual(launch.exit_file.read_text(), "")
+            launch.exit_file.write_text("7\n")
+            self.assertEqual(launch.poll(), 7)
+            self.assertFalse(launch.exit_file.exists())
+
+    def test_proton_without_its_shell_still_belongs_to_the_pending_launch(self):
+        wine = self.wine()
+        with mock.patch.object(q.subprocess, "Popen") as start:
+            start.return_value.poll.return_value = start.return_value.returncode = 42
+            launch = q.launch_questlog(self.exe, self.server, wine, self.dir / "questlog.log")
+        command = start.call_args.args[0]
+        child = command[command.index("runinprefix") - 1:]
+        environment = start.call_args.kwargs["env"]
+        proc = {"cmdline": "\0".join(["python3", *child]), "status": f"Uid:\t{q.os.getuid()}\n",
+                "environ": "\0".join(f"{key}={value}" for key, value in environment.items())}
+        read = q._read
+
+        def lookup(path, *args):
+            if str(path).startswith("/proc/123/"):
+                return proc[Path(path).name]
+            return read(path, *args)
+
+        with mock.patch.object(q.os, "scandir", return_value=[Path("123")]) as scan, \
+                mock.patch.object(q, "_read", side_effect=lookup):
+            self.assertIsNone(launch.poll())
+            self.assertTrue(launch.exit_file.exists())
+            scan.return_value = []
+            self.assertEqual(launch.poll(), 42)
+            self.assertFalse(launch.exit_file.exists())
+
     def test_a_failed_launch_counts_as_questlog_ended(self):
         self.entry_point = "#!/bin/bash\nexit 3\n"         # the runtime did not start
         launch = q.launch_questlog(self.exe, self.server, self.wine(), self.dir / "questlog.log")
@@ -429,23 +718,43 @@ class QuestlogLaunchTest(unittest.TestCase):
             launch.wait(timeout=0.3)
         self.session_end.touch()
         launch.process.kill()
+        launch.process.wait(timeout=5)
 
     def test_command_and_its_scope(self):
+        self.enterContext(mock.patch.dict(q.os.environ, WINEPREFIX="/other/pfx"))
         calls = []
         wine = self.wine()
         saved_popen = q.subprocess.Popen
-        q.subprocess.Popen = lambda command, **kwargs: calls.append((command, kwargs)) or saved_popen(["true"])
+        q.subprocess.Popen = lambda command, **kwargs: calls.append((command, kwargs)) or mock.Mock()
         q.shutil.which = lambda name: "/usr/bin/systemd-run" if name == "systemd-run" else self.saved_which(name)
         try:
             q.launch_questlog(self.exe, self.server, wine, self.dir / "questlog.log", hidden=True)
-            q.launch_questlog(self.exe, self.server, wine, self.dir / "questlog.log", hold_session=False)
+            q.launch_questlog(self.exe, self.server, wine, self.dir / "questlog.log")
         finally:
             q.subprocess.Popen = saved_popen
         held, handover = calls
         command, kwargs = held
         self.assertEqual(command[:3], ["systemd-run", "--user", "--scope"])
         launch = command[command.index(str(wine.runtime / "_v2-entry-point")):]
-        exit_file = str(self.dir / "questlog.exit")
+        exit_file = launch[6]
+        self.assertEqual(Path(exit_file).parent, self.dir)
+        self.assertTrue(Path(exit_file).is_file())
+        self.assertEqual(q.process_prefix(kwargs["env"]), wine.prefix.resolve())
+        self.assertEqual(q.process_prefix(handover[1]["env"]), wine.prefix.resolve())
+        session = q.QuestlogSession(wine, self.dir)
+        session.claim(self.server.environment_value())
+        proc = {"status": f"Uid:\t{q.os.getuid()}\n", "environ": f"WINEPREFIX={wine.prefix}\0"}
+        with mock.patch.object(q.os, "scandir", return_value=[Path("123")]), \
+                mock.patch.object(q, "_read", side_effect=lambda path, *a: proc[Path(path).name]):
+            for wrapper in (command, launch, launch[3:], handover[0]):
+                proc["cmdline"] = "\0".join(wrapper)
+                self.assertTrue(session.previous_proton_running(self.exe))
+            proc["cmdline"] = "\0".join(command)
+            Path(exit_file).write_text("0\n")
+            self.assertFalse(session.previous_proton_running(self.exe))
+            Path(exit_file).unlink()
+            self.assertFalse(session.previous_proton_running(self.exe))
+        self.assertRegex(Path(exit_file).name, r"^questlog-\d+-\d+\.exit$")
         self.assertEqual(launch[1:6], ["--verb=run", "--", "/bin/sh", "-c", '"$@"; echo $? > "$0"'])
         self.assertEqual(launch[6:], [exit_file, str(wine.folder / "proton"), "runinprefix", str(self.exe),
                                       "--no-sandbox", "--hidden"])
@@ -455,17 +764,32 @@ class QuestlogLaunchTest(unittest.TestCase):
         self.assertIn("wpcap=n", kwargs["env"]["WINEDLLOVERRIDES"].split(";"))
         self.assertNotIn("version=", kwargs["env"]["WINEDLLOVERRIDES"])      # no version.dll of ours beside it
         self.assertEqual(kwargs["env"]["WINEDEBUG"], q.os.environ.get("WINEDEBUG", "fixme-all"))
-        self.assertEqual(handover[0], wine.command(self.exe, "--no-sandbox"))  # no exit file, no scope
+        self.assertEqual(handover[0][:3], ["systemd-run", "--user", "--scope"])
+        open_exit = handover[0][handover[0].index("runinprefix") - 2]
+        self.assertNotEqual(open_exit, exit_file)
+        self.assertTrue(Path(open_exit).is_file())
+
+    def test_a_late_exit_marker_cannot_end_the_next_launch(self):
+        wine = self.wine()
+        with mock.patch.object(q.subprocess, "Popen") as start:
+            start.return_value.poll.return_value = None
+            previous = q.launch_questlog(self.exe, self.server, wine, self.dir / "questlog.log")
+            current = q.launch_questlog(self.exe, self.server, wine, self.dir / "questlog.log")
+            previous.exit_file.write_text("9\n")
+            self.assertIsNone(current.poll())
+            current.exit_file.write_text("0\n")
+            self.assertEqual(current.poll(), 0)
+            self.assertFalse(current.exit_file.exists())
 
     def test_our_version_dll_is_loaded_only_when_it_is_ours(self):
         calls = []
         wine = self.wine()
         saved_popen = q.subprocess.Popen
-        q.subprocess.Popen = lambda command, **kwargs: calls.append(kwargs["env"]) or saved_popen(["true"])
+        q.subprocess.Popen = lambda command, **kwargs: calls.append(kwargs["env"]) or mock.Mock()
         try:
             for content in (b"MZ " + q.FOCUS_SIGNATURE, b"MZ someone else's version.dll"):
                 (self.dir / "version.dll").write_bytes(content)
-                q.launch_questlog(self.exe, self.server, wine, self.dir / "questlog.log", hold_session=False)
+                q.launch_questlog(self.exe, self.server, wine, self.dir / "questlog.log")
         finally:
             q.subprocess.Popen = saved_popen
         self.assertIn("version=n,b", calls[0]["WINEDLLOVERRIDES"].split(";"))
@@ -478,29 +802,41 @@ class ReleaseSteamAfterQuestlogTest(unittest.TestCase):
     def setUp(self):
         self.saved = q.game_processes, q.wine_session_running, q.end_game_steam_helper
         self.ended = []
-        q.end_game_steam_helper = lambda why, pids=None: self.ended.append(why) or 1
+        self.session = mock.Mock(prefix=Path("/pfx"))
+        q.end_game_steam_helper = lambda why, pids, session: self.ended.append(why) or 1
 
     def tearDown(self):
         q.game_processes, q.wine_session_running, q.end_game_steam_helper = self.saved
 
     def fake(self, game, steam_exe, session):
-        q.game_processes = lambda appid, names: {"aion2.exe": game, "steam.exe": steam_exe}
+        q.game_processes = lambda appid, names, prefix=None, **kw: {"aion2.exe": game, "steam.exe": steam_exe}
         q.wine_session_running = lambda prefix: session
 
     def test_left_over_steam_exe_is_ended_once_the_session_is_gone(self):
         self.fake(game=set(), steam_exe={83812}, session=False)
-        self.assertTrue(q.release_steam_after_questlog(Path("/pfx")))
+        self.assertTrue(q.release_steam_after_questlog(self.session))
         self.assertEqual(len(self.ended), 1)
+
+    def test_relaunched_game_cannot_lose_its_steam_helper_during_session_wait(self):
+        self.fake(game=set(), steam_exe={83812}, session=False)
+
+        def session_gone(prefix):
+            self.fake(game={94012}, steam_exe={94011}, session=False)
+            return False
+
+        q.wine_session_running = session_gone
+        self.assertTrue(q.release_steam_after_questlog(self.session))
+        self.assertEqual(self.ended, [])
 
     def test_nothing_while_the_game_runs(self):
         self.fake(game={83816}, steam_exe={83812}, session=False)
-        self.assertTrue(q.release_steam_after_questlog(Path("/pfx")))
+        self.assertTrue(q.release_steam_after_questlog(self.session))
         self.assertEqual(self.ended, [])
 
     def test_no_wait_without_a_steam_exe(self):
         self.fake(game=set(), steam_exe=set(), session=True)
         started = q.time.monotonic()
-        self.assertTrue(q.release_steam_after_questlog(Path("/pfx")))
+        self.assertTrue(q.release_steam_after_questlog(self.session))
         self.assertLess(q.time.monotonic() - started, 0.5)
         self.assertEqual(self.ended, [])
 
@@ -924,6 +1260,8 @@ class OrphanedQuestlogTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.log_path = Path(self.tmp.name) / "questlog.log"
         self.calls, self.logged, self.alive = [], [], {101, 102}
+        self.session = q.QuestlogSession(mock.Mock(prefix=Path(self.tmp.name)), Path(self.tmp.name))
+        self.session.claim("127.0.0.1:1:test")
         self.ctl_result = 0
         self.wait_stops = False                  # wait_for_questlog_exit's own stop of what is left
         self.patches = [
@@ -931,8 +1269,7 @@ class OrphanedQuestlogTest(unittest.TestCase):
             mock.patch.object(q.time, "sleep", lambda s: None),
             mock.patch.object(q, "run_ctl", self.run_ctl),
             mock.patch.object(q, "wait_for_questlog_exit", self.wait_exit),
-            mock.patch.object(q, "game_processes", lambda appid, names: {"questlog.exe": set(self.alive)}),
-            mock.patch.object(q, "ORPHAN_EXIT_FILE_WAIT", 0.3),
+            mock.patch.object(q, "game_processes", lambda appid, names, prefix: {"questlog.exe": set(self.alive)}),
         ]
         for patch in self.patches:
             patch.start()
@@ -948,47 +1285,38 @@ class OrphanedQuestlogTest(unittest.TestCase):
             self.alive.clear()
         return self.ctl_result
 
-    def wait_exit(self, note):
+    def wait_exit(self, note, session):
         self.calls.append("wait")
         if self.wait_stops:
             self.alive.clear()
 
-    def test_state_from_the_environment(self):
-        from unittest import mock
-        environ = {101: "PATH=/usr/bin\0QUESTLOG_PROTON_BRIDGE=127.0.0.1:1:t\0", 102: "PATH=/usr/bin\0"}
-        with mock.patch.object(q, "_read", lambda path: environ[int(path.split("/")[2])]):
-            self.assertEqual(q.running_questlog_state({101, 102}), "orphaned")
-            self.assertEqual(q.running_questlog_state({102}), "outside")
-        self.assertIsNone(q.running_questlog_state(set()))
+    def test_a_helper_with_our_bridge_does_not_authorise_closing_an_external_main(self):
+        env = f"QUESTLOG_PROTON_BRIDGE=127.0.0.1:1:test\0WINEPREFIX={self.session.prefix}\0"
+        with mock.patch.object(q, "_read", side_effect=lambda path, *args:
+                               env if "/102/" in path else env.replace("test", "foreign")), \
+                mock.patch.object(q, "remaining_questlog", return_value=self.alive):
+            with self.assertRaises(RuntimeError):
+                q.clean_up_after_exit(self.session, self.log_path)
+        self.assertEqual(self.calls, [])
 
     def test_ended_like_a_quit_after_it_had_time_to_save(self):
         (self.log_path.with_name("questlog.exit")).write_text("0\n")
-        q.end_orphaned_questlog(None, self.log_path)
+        q.end_orphaned_questlog(self.session, self.log_path)
         self.assertEqual(self.calls, ["end-session", "wait"])
         self.assertIn("starting it again", self.logged[0])
 
     def test_a_hung_orphan_is_stopped_not_left(self):
         self.ctl_result = 1                      # its window did not answer
         self.wait_stops = True
-        q.end_orphaned_questlog(None, self.log_path)
+        q.end_orphaned_questlog(self.session, self.log_path)
         self.assertEqual(self.calls, ["end-session", "wait"])
         self.assertTrue(any("did not take the session end" in line for line in self.logged))
 
     def test_one_that_survives_is_reported(self):
         self.ctl_result = 1
         with self.assertRaises(RuntimeError) as caught:
-            q.end_orphaned_questlog(None, self.log_path)
+            q.end_orphaned_questlog(self.session, self.log_path)
         self.assertIn("could not be closed", str(caught.exception))
-
-    def test_waits_for_the_orphans_exit_file(self):
-        import threading
-        exit_file = self.log_path.with_name("questlog.exit")
-        threading.Timer(0.1, lambda: exit_file.write_text("0\n")).start()
-        started = time.monotonic()
-        q.end_orphaned_questlog(None, self.log_path)
-        self.assertTrue(exit_file.exists())
-        self.assertGreaterEqual(time.monotonic() - started, 0.09)
-
 
 class QuestlogLogTest(unittest.TestCase):
     def test_the_previous_run_is_kept_once(self):

@@ -73,8 +73,9 @@ def run_ctl(action):
     if not CTL.is_file():
         raise RuntimeError(f"{CTL} is missing")
     # On the game's Proton, as the launcher runs it (a2qlinux.proton); RuntimeError says what is missing.
-    wine = Wine(game_prefix(APPID), steam_roots(), log=lambda line: None)
-    wine.choose(running_game_proton(APPID))
+    prefix = Path(game_prefix(APPID))
+    wine = Wine(prefix, steam_roots(), log=lambda line: None)
+    wine.choose(running_game_proton(APPID, prefix.resolve()))
     try:
         done = subprocess.run(wine.command(CTL, "folder-handler", action), env=wine.environment(share=[CTL.parent]),
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",

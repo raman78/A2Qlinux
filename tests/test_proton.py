@@ -1,7 +1,9 @@
+import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from a2qlinux import proton
 
@@ -216,12 +218,54 @@ class ProtonTest(unittest.TestCase):
         self.last_ran(folder)
         wine = self.wine()
         wine.choose()
-        env = wine.environment({"SteamAppId": "3393110", "SteamGameId": "3393110", "PATH": "/bin"})
+        env = wine.environment({"SteamAppId": "3393110", "SteamGameId": "3393110", "PATH": "/bin",
+                                "WINEPREFIX": "/unrelated/pfx"})
+        self.assertNotIn("WINEPREFIX", env)
         self.assertNotIn("SteamAppId", env)
         self.assertNotIn("SteamGameId", env)
         self.assertEqual(env["STEAM_COMPAT_DATA_PATH"], str(self.compat))
         self.assertEqual(env["STEAM_COMPAT_CLIENT_INSTALL_PATH"], str(self.steam))
         self.assertEqual(env["PATH"], "/bin")
+
+    def test_unrepresentable_prefix_alias_cannot_target_a_different_pfx(self):
+        elsewhere = self.root / "other" / "pfx"
+        elsewhere.mkdir(parents=True)
+        alias = self.compat / "live"
+        alias.symlink_to(elsewhere)
+        with self.assertRaises(RuntimeError):
+            proton.Wine(alias, [self.steam]).environment({})
+
+    def test_prefix_replaced_between_lock_and_wine_creation_is_rejected(self):
+        prefix = self.compat / "pfx"
+        locked = os.open(prefix, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, locked)
+        wine = proton.Wine(prefix, [self.steam], prefix_fd=locked)
+        self.assertEqual(wine.environment({})["STEAM_COMPAT_DATA_PATH"], str(self.compat))
+        prefix.rename(self.compat / "old")
+        prefix.mkdir()
+        with self.assertRaises(RuntimeError):
+            proton.Wine(prefix, [self.steam], prefix_fd=locked).environment({})
+
+    def test_steam_prefix_link_may_not_switch_targets_after_selection(self):
+        folder = self.make_proton("p", runtime=None)
+        self.last_ran(folder)
+        linked = self.compat / "pfx"
+        target = self.root / "moved"
+        linked.rename(target)
+        linked.symlink_to(target)
+        wine = self.wine()
+        wine.choose()
+        self.assertEqual(wine.environment({})["STEAM_COMPAT_DATA_PATH"], str(self.compat))
+        replacement = self.root / "other"
+        replacement.mkdir()
+        linked.unlink()
+        linked.symlink_to(replacement)
+        with self.assertRaises(RuntimeError):
+            wine.check_prefix()
+        with self.assertRaises(RuntimeError):
+            wine.command("questlog_ctl.exe", "end-session")
+        with self.assertRaises(RuntimeError):
+            wine.environment({})
 
     def test_the_folders_a_command_needs_are_shared_with_the_container(self):
         folder = self.make_proton("p")
@@ -235,6 +279,44 @@ class ProtonTest(unittest.TestCase):
         self.assertEqual(env[proton.SHARED_VARIABLE].split(":"),
                          ["/players/own", str(self.compat), str(folder), str(self.steam), str(self.games),
                           "/games/Questlog"])
+
+    def test_only_the_hidden_target_of_a_prefix_link_needs_an_extra_share(self):
+        folder = self.make_proton("p")
+        self.make_runtime(self.steam)
+        self.last_ran(folder)
+        prefix = self.compat / "pfx"
+        target = self.root / "other disk" / "moved"
+        target.parent.mkdir()
+        prefix.rename(target)
+        prefix.symlink_to(target)
+        wine = self.wine()
+        wine.choose()
+        # Model storage outside the folders normally exposed by Steam, even
+        # though the whole fixture lives under /tmp.
+        with mock.patch.object(proton, "GAME_CONTAINER_SHOWS", ()), \
+                mock.patch.object(Path, "home", return_value=self.root / "home"):
+            env = wine.environment({})
+            self.assertEqual(env["STEAM_COMPAT_DATA_PATH"], str(self.compat))
+            self.assertEqual(env[proton.SHARED_VARIABLE].split(":"),
+                             list(map(str, (self.compat, folder, self.steam, self.games, target))))
+            covered = wine.environment({proton.SHARED_VARIABLE: str(target.parent)})
+            self.assertNotIn(str(target), covered[proton.SHARED_VARIABLE].split(":"))
+            with mock.patch.object(proton, "GAME_CONTAINER_SHOWS", (str(target.parent),)):
+                self.assertNotIn(str(target), wine.environment({})[proton.SHARED_VARIABLE].split(":"))
+
+    def test_a_prefix_link_cannot_add_other_mounts_with_a_colon(self):
+        self.last_ran(self.make_proton("p"))
+        self.make_runtime(self.steam)
+        prefix = self.compat / "pfx"
+        target = self.root / "disk:prefix"
+        prefix.rename(target)
+        prefix.symlink_to(target)
+        wine = self.wine()
+        wine.choose()
+        with mock.patch.object(proton, "GAME_CONTAINER_SHOWS", ()), \
+                mock.patch.object(Path, "home", return_value=self.root / "home"), \
+                self.assertRaises(RuntimeError):
+            wine.environment({})
 
     def test_without_a_container_nothing_is_shared(self):
         folder = self.make_proton("p", runtime=None)

@@ -517,7 +517,7 @@ def check_running(results, appid):
     questlog, game = procs["questlog.exe"], procs["aion2.exe"]
     results.append((OK, f"Now: A2Qlinux is running (launcher PID {pid})" if running else "Now: A2Qlinux is not running"))
     if questlog:
-        fed = any("QUESTLOG_PROTON_BRIDGE=" in launcher._read(f"/proc/{p}/environ") for p in questlog)
+        fed = all(launcher.process_environment(pid).get("QUESTLOG_PROTON_BRIDGE") for pid in questlog)
         if not fed:
             results.append((PROBLEM, "Now: Questlog runs, but was not started by A2Qlinux: it gets no game "
                                      "traffic, and the game waits until it is closed. Quit it from its own tray "
@@ -525,7 +525,7 @@ def check_running(results, appid):
         elif not running:
             results.append((PROBLEM, "Now: Questlog runs with the bridge, but A2Qlinux has ended (status "
                                      "window closed?): it gets no game traffic. Start 'A2Qlinux' from the menu: "
-                                     "it closes this Questlog and starts it again"))
+                                     "it can recover Questlog if the saved bridge and Wine prefix match"))
         else:
             results.append((OK, "Now: Questlog runs under A2Qlinux"))
     else:

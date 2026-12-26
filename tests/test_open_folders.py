@@ -1,3 +1,4 @@
+from pathlib import Path
 import unittest
 
 from a2qlinux import open_folders as f
@@ -118,12 +119,13 @@ class OutcomeTest(unittest.TestCase):
                 return {}
         with mock.patch("a2qlinux.proton.Wine", Wine), \
                 mock.patch("a2qlinux.launcher.game_prefix", return_value="/nowhere/pfx"), \
-                mock.patch("a2qlinux.launcher.running_game_proton", return_value=None), \
+                mock.patch("a2qlinux.launcher.running_game_proton", return_value=None) as running, \
                 mock.patch.object(f.subprocess, "run", return_value=done), \
                 mock.patch("a2qlinux.launcher.CTL") as ctl:
             ctl.is_file.return_value = True
             with self.assertRaises(RuntimeError) as caught:
                 f.run_ctl("status")
+        running.assert_called_once_with(mock.ANY, Path("/nowhere/pfx"))
         self.assertIn("app not found", str(caught.exception))
         self.assertIn("exit code 1", str(caught.exception))
 
@@ -155,7 +157,6 @@ NO_COMMAND = r"""[Software\\Classes\\folder\\shell\\explore\\command] 1
 class RegistryStateTest(unittest.TestCase):
     def state(self, handler):
         import tempfile
-        from pathlib import Path
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "system.reg"
             path.write_text(SYSTEM_REG.format(handler=handler))
@@ -172,7 +173,6 @@ class RegistryStateTest(unittest.TestCase):
         self.assertEqual(self.state(NO_COMMAND), ("other", None))
 
     def test_the_value_matches_questlog_ctl(self):
-        from pathlib import Path
         source = (Path(__file__).resolve().parent.parent / "bridge" / "questlog_ctl.c").read_text()
         line = next(l for l in source.splitlines() if l.startswith("#define HANDLER_VALUE"))
         literal = line.split(" L", 1)[1].strip()[1:-1]

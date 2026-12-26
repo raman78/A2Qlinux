@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from a2qlinux import setup_desktop as s
 
@@ -184,6 +185,17 @@ class InstallCommandsTest(unittest.TestCase):
     def test_nothing_missing_nothing_to_run(self):
         self.assertEqual(s.install_commands([], self.info("fedora")), [])
 
+    def test_a_terminal_is_required_only_for_the_status_window(self):
+        with (tempfile.TemporaryDirectory() as root, patch.dict(os.environ, PATH=root),
+              patch.object(s, "NEEDED_PYTHON", ())):
+            settings = Path(root) / "config.toml"
+            for text, required in (("", True), ("show_terminal = false\n", False)):
+                settings.write_text(text)
+                with self.subTest(text=text), patch.object(s.config, "load", return_value=s.config.load(settings)):
+                    missing, wanted = s.missing_packages()
+                    self.assertEqual("terminal" in wanted, required)
+                    self.assertEqual(any("status window" in item for item in missing), required)
+
 
 class CaptureCheckTest(unittest.TestCase):
     """Capturing is tried for real; a refusal comes back with the commands that allow it."""
@@ -224,7 +236,8 @@ class CaptureCheckTest(unittest.TestCase):
         (self.bin / "dumpcap").chmod(0o644)          # as root:wireshark 0750 looks to a non-member
         os.environ["PATH"] = str(self.bin)
         self.assertEqual(s.installed("dumpcap"), str(self.bin / "dumpcap"))
-        missing, wanted = s.missing_packages()
+        with patch.object(s.config, "load", return_value=s.config.load(self.bin / "config.toml")):
+            missing, wanted = s.missing_packages()
         self.assertNotIn("wireshark", wanted)
         os.environ["PATH"] = f"{self.bin}{os.pathsep}{self.saved_path}"   # `id` is needed from here on
         problem = s.capture_problem({"ID": "fedora"})

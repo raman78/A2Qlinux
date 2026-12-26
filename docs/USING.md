@@ -8,7 +8,7 @@ it is installed ([INSTALL.md](INSTALL.md)). Updates are in
 
 There are two ways, and you can use both.
 
-**From the menu or desktop icon.** "A2Qlinux" opens a small terminal
+**From the menu or desktop icon.** By default, A2Qlinux opens a small terminal
 window, A2Qlinux's status window, and then Questlog. This works with or
 without the game: without it, you can look through saved fights, the
 database and the map. When you start the game later, Questlog picks up the
@@ -23,23 +23,38 @@ once Questlog runs. If Questlog is already open when you press Play, the game
 starts at once and joins it; nothing restarts. `a2qlinux-setup` tells you at
 its end whether the launch option is set.
 
-**Play without the launch option, with Questlog open.** This works too, but
-you will see Questlog close and come back. The reason: before Steam starts
-the game under Proton, it waits until nothing else runs in the game's
-Windows environment, and Questlog runs there. Left alone, the game would
-wait for as long as Questlog stays open. So when A2Qlinux sees Steam
-waiting, it closes Questlog (the status window says `Steam is starting
-AION 2 and waits …`), lets the game start, and opens Questlog again a few
-seconds later (`AION 2 is running; reopening Questlog.`). With the launch
-option none of this happens, because Questlog is then started first and the
-game joins it instead of waiting for it.
+**Play without the launch option, with Questlog open.** Steam waits for
+everything in the game's Windows environment to close before starting
+the game. A2Qlinux closes Questlog so the game can start. The status
+window says `Questlog closed for Steam to start AION 2. Waiting for the
+game.` A few seconds after the game starts, Questlog opens again.
 
 Questlog cannot simply run in a Windows environment of its own to avoid
 this: it recognises the game by looking for it among the programs running
 next to it, and under Proton it only sees the programs in its own
 environment.
 
-Keep the status window open while you use Questlog. It carries the traffic
+**To run without the terminal**, set `show_terminal = false` in
+`~/.config/a2qlinux/config.toml`, quit Questlog from the red Q in the tray
+and start A2Qlinux again. This also applies to the Steam launch option.
+The red Q stays available. Read the status messages in
+`~/Games/Questlog/proton-stream/launcher.log` or run `a2qlinux-run`
+in an existing terminal. Set `show_terminal = true` to bring the window back.
+
+**If the Questlog window freezes**, right-click the red Q and choose
+**Restart Questlog**. A2Qlinux gives Questlog time to save, closes its
+remaining processes and starts it again. Wait for the red Q to reappear.
+A frozen window can take longer to close. One click is enough even if
+Questlog crashes just as you choose **Restart Questlog** or A2Qlinux is
+still closing its helpers. A2Qlinux waits for the old copy to exit and
+any request to show a hidden window to finish before starting a new copy.
+If Proton starts slowly, the launcher keeps waiting even when no Questlog
+window is visible yet.
+If the launcher has already exited, start A2Qlinux from the menu once.
+During play you may need to change zone before Questlog recognises your
+character again.
+
+If you use the status window, keep it open. It carries the traffic
 to Questlog, and it shows what A2Qlinux is doing. The line
 `Game traffic is flowing to Questlog.` means everything is connected. The
 window closes by itself when Questlog quits. If something fails, it stays
@@ -48,13 +63,19 @@ kept, with the time, in a file (`launcher.log`), so nothing is lost when it
 closes; [TROUBLESHOOTING.md](TROUBLESHOOTING.md#reporting-a-problem) says
 where it is and how to send it with a problem report.
 
-If you close the status window yourself, A2Qlinux stops, but Questlog
-stays open: it gets no more traffic, so it counts no fights, and the tray
-icon is gone with A2Qlinux, so there is nothing to quit it from. Start
-"A2Qlinux" from the menu again. The new status window says `Questlog is
-still running from an A2Qlinux that has ended`, waits about 10 seconds
-so that Questlog has saved, closes it, and starts it again with the
-traffic. The game keeps running meanwhile.
+If you close the status window yourself, A2Qlinux stops. Questlog may
+stay open without the tray icon or any game traffic. Start A2Qlinux from
+the menu again with the same Questlog folder. If it recognises the copy
+left by the previous run, the status window says `Questlog is still
+running from an A2Qlinux that has ended`. A2Qlinux waits about 10 seconds
+for it to save, closes it and starts it again. The game keeps running.
+
+Only one A2Qlinux can use the game's Proton environment at a time. If you
+have Questlog in two folders, wait for the first copy to finish starting
+and quit it before switching folders. A2Qlinux leaves any copy it cannot
+recognise alone. This can happen after upgrading from an older A2Qlinux
+or changing Questlog folders. See
+[Closing a previous copy](TROUBLESHOOTING.md#closing-a-previous-copy).
 
 **If Questlog gets stuck while starting.** Very rarely, Questlog's start
 gets stuck inside Wine (the layer that runs Windows programs on Linux): its
@@ -75,22 +96,25 @@ menu again; if it keeps happening, send a problem report
 use the database or the map. It also waits for the game: start it again and
 the traffic flows to Questlog again, whichever way you start it.
 
-A moment after the game ends, Steam shows it as closed again, and Questlog
-is not touched. Under Proton, a small helper that starts the game waits for
-everything else in the game's Windows environment to end, Questlog included,
-and Steam counts the game as running until then. A2Qlinux ends that helper
-once the game has gone, the same way Steam's own Stop button does.
+Steam usually shows the game as closed a moment later. Proton's game
+helper waits for every program in the game's Windows environment to
+close, including Questlog. Steam counts the game as running until then.
+A2Qlinux ends the helper once it confirms that the game has closed and
+the helper belongs to that game in the same Proton environment.
 
-One case still needs Questlog to restart: when the game was started before
-Questlog (Play without the launch option above). Then the game's start owns
-the Windows environment Questlog runs in. About 10 seconds after the game
-ends, once Questlog has saved the last fight, Questlog briefly closes and
-comes back as it was: with its window open if it was open, otherwise only in
-the tray. After that, the next game joins Questlog again and nothing
-restarts.
+If the game started first, Questlog needs to leave the game's Windows
+session. About 10 seconds after the game ends, once Questlog has saved
+the last fight, it briefly closes and reopens in a new session. A pending
+request to show the window can add to the wait. Questlog keeps its
+previous window state, even if you press **Play** with the Steam launch
+option. A pending **Open Questlog** request or a **Restart Questlog**
+request during the move brings it back once with its window open.
+**Quit Questlog** cancels the return.
 
-If you would rather have Questlog close for good after the game, set
-`after_game = "close"` in the settings file (next section).
+To close Questlog after the game, set `after_game = "close"` in the
+settings file (next section). Choosing **Restart Questlog** during the
+delay cancels the scheduled close. Other programs in the game's Proton
+environment stay open.
 
 Tip: to see A2Qlinux's messages in the terminal you are in, instead of a new
 window, run `a2qlinux-run`.
@@ -105,6 +129,8 @@ are read when A2Qlinux starts.
 | Setting | Default | What it does |
 |---|---|---|
 | `questlog_dir` | `"~/Games/Questlog"` | folder with Questlog; keep it inside your home folder, `/mnt`, `/opt`, `/srv`, `/run/media` or a Steam library, or Questlog cannot join a game that is already running ([INSTALL.md](INSTALL.md)) |
+| `show_terminal` | `true` | open a terminal for launcher messages when starting from the menu or Steam |
+| `borderless_window` | `false` | [remove the white frame](#white-window-frame) around Questlog's main window |
 | `interface` | `""` | network interfaces to listen on: a name such as `"eth0"`, or a list such as `["eth0", "wg0"]`; empty: all of them, and Questlog follows the game on whichever it uses |
 | `after_game` | `"keep"` | after the game: `"keep"` keeps Questlog open, `"close"` closes it |
 | `after_game_delay` | `15` | with `"close"`: seconds after the game before Questlog closes; at least 10.5, so that Questlog has saved |
@@ -120,6 +146,33 @@ file: `--close-with-game`, `--no-auto-update`, `--interface <name>` (once
 per interface). Put it
 after `a2qlinux` in the menu entry's command, or between `a2qlinux-steam` and
 `%command%` in Steam's launch option.
+
+### White window frame
+
+If you see thin white strips on the sides and bottom of Questlog, set
+`borderless_window = true` in `~/.config/a2qlinux/config.toml`. Choose
+**Quit Questlog** from the tray and start A2Qlinux again. The frame may
+show briefly during startup. Questlog keeps its own top bar and buttons.
+On X11 and XWayland the thin remaining margin follows the colours next
+to it, including changes to Questlog's theme. If Wine cannot report the
+margin or the X server lacks DAMAGE support, a dark strip may remain.
+The setting leaves overlay windows alone.
+
+Wine can report a fixed window size when the frame is gone. On Hyprland
+0.57, add `no_max_size = true` to your existing rule for the main window,
+or use this rule in your Hyprland Lua configuration if you have none.
+
+```lua
+hl.window_rule({
+  name = "questlog-resize",
+  match = { class = "^steam_proton$", title = "^Questlog$", xwayland = true },
+  no_max_size = true,
+})
+```
+
+Use your desktop's resize shortcut, such as **Super + right mouse drag**
+on Omarchy. To restore the original frame, set `borderless_window = false`,
+quit and start A2Qlinux again, and remove any rule you added for resizing.
 
 ## A VPN or several network connections
 
@@ -207,6 +260,7 @@ responding.
    │                      │    about a newer Questlog)
    ├──────────────────────┤
    │  Open Questlog       │
+   │  Restart Questlog    │
    ├──────────────────────┤
    │  Quit Questlog       │
    └──────────────────────┘
@@ -226,13 +280,14 @@ A2Qlinux). The line stays until that news no longer holds. See
 
 | You do | What happens |
 |---|---|
-| left-click the icon, or **Open Questlog** | Questlog's window opens in front, after about 3 seconds |
+| left-click the icon, or **Open Questlog** | raises an existing window or asks the running Questlog to show it |
+| **Restart Questlog** | closes and reopens Questlog on the same connection to A2Qlinux, leaving the game running |
 | close Questlog's window (X) | what Questlog's own setting for closing says: it hides to the background and keeps running, it quits, or (the default) it asks you which; the setting is in Questlog's settings, or is remembered when you tick "remember" in that question |
-| **Quit Questlog** | the icon and window disappear at once; Questlog ends within about a second, or, while the game is running, up to 10 seconds later once it has saved; the status window then closes |
-| start "A2Qlinux" while Questlog runs | Questlog's window opens; no second copy starts |
+| **Quit Questlog** | the icon disappears. Questlog usually closes within a second or, during play, about 10 seconds later once it has saved. The status window then closes |
+| start "A2Qlinux" again with the same Questlog folder | the running launcher opens Questlog's window |
 
 **Why quitting can take 10 seconds.** Questlog writes what it learns from the
-game to disk within 10 seconds, and the only way to end it from outside under
+game to disk within 10 seconds. The command A2Qlinux uses to close it under
 Proton skips its last save. So A2Qlinux waits until 10 seconds have passed
 since the last game data reached Questlog. Without the game (or a while after
 closing it) that is already the case and Questlog ends at once; while you

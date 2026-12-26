@@ -1,12 +1,14 @@
 import os
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from a2qlinux import desktop as d
+from a2qlinux import config, desktop as d
 
 
 class LauncherPidTest(unittest.TestCase):
@@ -84,21 +86,61 @@ class TerminalTest(unittest.TestCase):
     def test_none_without_a_terminal(self):
         self.assertIsNone(d.terminal_command(["prog"], self.which()))
 
-    def test_without_a_terminal_the_user_is_told_which_to_install(self):
-        import a2qlinux.setup_desktop as setup
-        saved = (d.terminal_command, d.notify, d.launcher_running, setup.refresh_entries)
-        told = []
-        d.terminal_command = lambda program: None
-        d.notify = told.append
-        d.launcher_running = lambda: False
-        setup.refresh_entries = lambda log: []
-        try:
+
+class DesktopStartTest(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.settings = root / "config.toml"
+        load = config.load
+        self.enterContext(patch.object(config, "load", lambda: load(self.settings)))
+        self.enterContext(patch.object(d, "LOCK", root / ".lock"))
+        self.enterContext(patch.object(sys, "argv", ["a2qlinux"]))
+        self.enterContext(patch.dict(os.environ, PATH=str(root)))  # no terminal installed
+        self.refresh = self.enterContext(patch("a2qlinux.setup_desktop.refresh_entries"))
+        self.execute = self.enterContext(patch.object(os, "execv"))
+        self.notify = self.enterContext(patch.object(d, "notify"))
+
+    def test_without_a_terminal_the_user_is_told_which_to_install_by_default(self):
+        with patch.object(sys, "stderr"):
             self.assertEqual(d.main(), 1)
-        finally:
-            d.terminal_command, d.notify, d.launcher_running, setup.refresh_entries = saved
-        self.assertEqual(len(told), 1)
-        self.assertIn("konsole", told[0])
-        self.assertIn("xterm", told[0])
+        self.execute.assert_not_called()
+        message, = self.notify.call_args.args
+        self.assertIn("konsole", message)
+        self.assertIn("xterm", message)
+
+    def test_menu_starts_the_launcher_directly_when_the_terminal_is_disabled(self):
+        self.settings.write_text("show_terminal = false\n")
+        d.main()
+        self.execute.assert_called_once_with(sys.executable, [sys.executable, "-m", "a2qlinux.launcher"])
+
+    def test_steam_keeps_launcher_options_but_consumes_for_game(self):
+        self.settings.write_text("show_terminal = false\n")
+        options = ["--close-with-game", "--game-proton=/opt/Proton%20Experimental"]
+        sys.argv.extend(["--for-game", *options])
+        d.main()
+        self.execute.assert_called_once_with(sys.executable, [sys.executable, "-m", "a2qlinux.launcher", *options])
+
+    def test_an_existing_launcher_still_receives_the_menu_or_steam_signal(self):
+        self.settings.write_text("show_terminal = false\n")
+        for options, expected in (([], signal.SIGUSR1), (["--for-game"], signal.SIGUSR2)):
+            with (self.subTest(options=options),
+                  patch.object(d, "launcher_running", return_value=True),
+                  patch.object(d, "launcher_pid", return_value=1234),
+                  patch.object(d, "HANDOVER_WAIT", 0),
+                  patch.object(os, "kill") as send):
+                sys.argv[1:] = options
+                self.assertEqual(d.main(), 0)
+                send.assert_called_once_with(1234, expected)
+                self.execute.assert_not_called()
+
+    def test_diagnose_stays_read_only_when_the_terminal_is_disabled(self):
+        self.settings.write_text("show_terminal = false\n")
+        sys.argv.append("--diagnose")
+        with patch("a2qlinux.diagnose.main", return_value=0) as diagnose:
+            self.assertEqual(d.main(), 0)
+            diagnose.assert_called_once_with(["--diagnose"])
+        self.refresh.assert_not_called()
+        self.execute.assert_not_called()
 
 
 if __name__ == "__main__":
