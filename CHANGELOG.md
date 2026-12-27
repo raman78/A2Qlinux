@@ -3,7 +3,7 @@
 What changed for players, release by release. Technical details are in
 `docs/ARCHITECTURE.md`.
 
-## [Unreleased]
+## [0.11.2] — 2026-12-28
 
 ### Added
 - A2Qlinux can start without its terminal window: set
