@@ -2033,8 +2033,10 @@ the prefix (I2).
 CachyOS 11.0) under a KWin session without a screen: strip light with the
 previous DLL, `#121212` on all three sides with this one, at the start, after
 a resize and after a move; and with `run_frame_hook_test.py` (§9).
-In daily use on KDE Plasma (27 December 2026) the edge is dark; other desktops
-were not tried.
+In daily use on KDE Plasma (27 December 2026) the edge is dark. On Hyprland
+0.57.2 at 2x scale (Proton Experimental, 28 December 2026, Questlog's welcome
+screen) a player found it dark on all three sides, and each edge resized the
+window the right way.
 
 ## 7. Failure modes
 
