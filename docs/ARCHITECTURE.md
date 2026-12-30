@@ -995,7 +995,7 @@ game running, packets keep arriving, so the quit takes up to 10.5 s:
              questlog_ctl.exe end-session      (WM_QUERYENDSESSION,
                |                                 WM_ENDSESSION -> its main
                v                                 window only)
-             wait_for_questlog_exit (QUESTLOG_QUIT_WAIT = 20 s, then SIGTERM)
+             wait_for_questlog_exit (QUESTLOG_QUIT_WAIT = 20 s, then §6.16)
                |
                +-- an "open"/"keep" arrived meanwhile --> start Questlog again
                +-- otherwise --> launcher ends
@@ -2066,9 +2066,10 @@ threads lives, and that ending it means checking that it is gone.
   second copy starts beside it.
 - `stop_questlog_processes` sends SIGTERM, waits `HUNG_END_WAIT` (5 s), sends
   SIGKILL to what is left and waits `KILL_WAIT` (2 s). If something survives
-  that too, the log names its PIDs. A tray quit, the automatic closes (§6.4),
-  a hung start (§6.9) and §6.11 all use it, after the gentle way has failed
-  and Questlog has had its time to save.
+  that too, the log names its PIDs. A tray quit, the automatic closes (§6.4)
+  and §6.11 reach it only when the session end has not worked within
+  `QUESTLOG_QUIT_WAIT`, so Questlog has had its time to save. A hung start
+  (§6.9) goes to it directly, because there is nothing to save yet.
 - When Questlog ends by itself, `end_leftover_helpers` gives its helper
   processes 5 s to follow and then stops them. It does nothing if a main
   process is there: Questlog has then started itself again.
@@ -2097,7 +2098,10 @@ in this state has not been observed here.
 | Questlog shows "No capture bridge: start Questlog with A2Qlinux" | Questlog started without the launcher | start it from the menu entry |
 | "Capture bridge not reachable (is A2Qlinux running?)" | launcher not running (terminal closed) | status window |
 | "Questlog is still running from an A2Qlinux that has ended …" | the status window of the launcher that started it was closed (§6.11) | none: it is closed after `SAVE_WAIT` and started again |
-| "Questlog keeps running from an A2Qlinux that has ended and could not be closed" | the orphan survived `end-session` and the stop of its processes (§6.11) | `questlog.log`; its `Questlog.exe` processes |
+| "Questlog keeps running from an A2Qlinux that has ended and could not be closed" | the orphan survived `end-session` and the stop of its processes, SIGKILL included (§6.11, §6.16) | `launcher.log` names the PIDs in "could not be stopped"; their state in `/proc/<pid>/status` |
+| "… of Questlog's processes were still there 5 s after SIGTERM; killed them" | Questlog was stuck and ignored the gentle ways (§6.16) | none; `questlog.log` for why it was stuck |
+| "Questlog has ended but left … of its helper processes behind" | Questlog's main process crashed and its helpers did not follow (§6.16) | none; `questlog.log` for the crash |
+| "Questlog's processes could not be stopped, not even with SIGKILL" | the kernel cannot end them yet, e.g. they wait on a driver or a disk (§6.16) | the PIDs in the message; `State` in `/proc/<pid>/status` |
 | "Capture bridge closed the connection …" | launcher stopped, or it dropped a connection | status window |
 | Questlog: "Npcap lists no adapter with this address" | the game's connection uses an address no capture covers | status window: "AION 2's connection … uses …, which A2Qlinux does not capture on" (§4.3, step 8) |
 | "AION 2's connection … still uses …, which no network interface has any more" | the VPN was switched off under a running game; its connection is dead until the game reconnects | none on our side; the game has to reconnect (§4.3, step 8) |

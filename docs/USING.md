@@ -247,6 +247,12 @@ closing it) that is already the case and Questlog ends at once; while you
 play, it is hidden first and ended when the 10 seconds are up. The game is
 not touched.
 
+**If Questlog is frozen**, quitting works too, but takes longer: A2Qlinux
+first asks Questlog to end, gives it 20 seconds, and then stops whatever is
+left of it. The whole quit normally takes less than a minute. When the status
+window has closed, start "A2Qlinux" again for a fresh Questlog. You can keep
+playing meanwhile.
+
 **Changed your mind?** If you start "A2Qlinux" from the menu during
 that wait, or press Play in Steam, the quit is called off: the icon
 comes back and Questlog keeps running. If it had already ended, a fresh
