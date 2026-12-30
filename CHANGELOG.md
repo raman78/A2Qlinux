@@ -3,6 +3,13 @@
 What changed for players, release by release. Technical details are in
 `docs/ARCHITECTURE.md`.
 
+## [Unreleased]
+
+### Fixed
+- A Questlog that crashed or froze is now closed completely when you quit it
+  or start A2Qlinux again, so no frozen window stays behind and no second
+  Questlog opens beside it.
+
 ## [0.11.2] — 2026-12-28
 
 ### Added

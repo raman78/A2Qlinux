@@ -1034,8 +1034,9 @@ for Questlog to exit a total of `QUESTLOG_QUIT_WAIT` (20 s). If the helper
 times out or the call is interrupted, the launcher stops its private
 process group so a child of the Proton wrapper cannot keep Steam waiting.
 An interruption then propagates to the caller. If Questlog is still running
-at the deadline, the launcher logs the fallback and sends SIGTERM only to
-its remaining processes.
+at the deadline, the launcher logs the fallback and stops only its
+remaining processes (`stop_questlog_processes`, §6.16), which takes up to
+7 s more when they ignore SIGTERM.
 
 With `after_game = "close"` (§13) or `--close-with-game`, the launcher
 calls `close_questlog` once `AION2.exe` has been gone for `GAME_EXIT_GRACE`
@@ -1533,9 +1534,8 @@ from a slow start (a cold disk after a reboot, heavy swapping), whose
 length has not been measured, and too short a wait would end a healthy
 start twice and then give up.
 
-`end_hung_questlog` sends SIGTERM to all of Questlog's processes, stuck
-copies included, and SIGKILL to any still there after `HUNG_END_WAIT`
-(5 s). Questlog has got no game data yet, so nothing is waiting to be
+`end_hung_questlog` stops all of Questlog's processes, stuck copies
+included, with `stop_questlog_processes` (§6.16). Questlog has got no game data yet, so nothing is waiting to be
 saved. The session end of §6.4 is not used: sent to a Questlog that was
 still starting, it was ignored for the whole `QUESTLOG_QUIT_WAIT` (20 s,
 measured). The game is not touched, since Questlog's launch holds the
@@ -1695,7 +1695,7 @@ running Questlog's environment (`running_questlog_state`):
    `SMTO_ABORTIFHUNG`), it logs `Questlog did not take the session end`
    and goes on.
 4. `wait_for_questlog_exit` waits `QUESTLOG_QUIT_WAIT` (20 s) for
-   `Questlog closed.`, else stops the processes with SIGTERM.
+   `Questlog closed.`, else stops the processes (§6.16).
 5. Waits up to `ORPHAN_EXIT_FILE_WAIT` (5 s) for the old launch to write
    `questlog.exit`. `launch_questlog` deletes that file before its own
    launch; written after that, it would read as the new Questlog's end.
@@ -2038,6 +2038,51 @@ In daily use on KDE Plasma (27 December 2026) the edge is dark. On Hyprland
 screen) a player found it dark on all three sides, and each edge resized the
 window the right way.
 
+### 6.16 A Questlog that is half dead or does not end
+
+**Symptom.** After a crash a frozen Questlog window can stay on screen, and
+the next start opens a second Questlog beside it (reported by DMLatrofa in
+PR #10). Through 0.11.2 the launcher wrote `Questlog closed.` although a
+process of it still ran.
+
+**Cause.** Two gaps:
+
+- When the main thread of a process ends while other threads run on, Linux
+  shows the process as a zombie with an empty command line. The scan
+  recognises programs by their command line and skips zombies, so it did not
+  see such a Questlog at all.
+- A Questlog that did not end within `QUESTLOG_QUIT_WAIT` got SIGTERM, and
+  nobody checked whether it worked.
+
+**Behaviour.** The idea is that Questlog counts as running while any of its
+threads lives, and that ending it means checking that it is gone.
+
+- `game_processes` looks at the threads of this user's processes that have no
+  command line. `process_folder` finds a live thread, which still carries
+  the command line and the environment. This applies to `Questlog.exe` only;
+  the game and Steam's helper keep the plain rule.
+- So a half-dead Questlog is found at the next start and handled like any
+  other left behind by an ended launcher (§6.11): it is ended first, and no
+  second copy starts beside it.
+- `stop_questlog_processes` sends SIGTERM, waits `HUNG_END_WAIT` (5 s), sends
+  SIGKILL to what is left and waits `KILL_WAIT` (2 s). If something survives
+  that too, the log names its PIDs. A tray quit, the automatic closes (§6.4),
+  a hung start (§6.9) and §6.11 all use it, after the gentle way has failed
+  and Questlog has had its time to save.
+- When Questlog ends by itself, `end_leftover_helpers` gives its helper
+  processes 5 s to follow and then stops them. It does nothing if a main
+  process is there: Questlog has then started itself again.
+
+A frozen window during play is therefore cleared with Quit Questlog and a new
+start of A2Qlinux; the game is not touched (I2). A separate "Restart Questlog"
+in the tray (PR #14) was tried with the game and left out, since it does the
+same.
+
+Checked on 30 December 2026 with stand-in processes in a PID namespace of
+their own, one with a dead main thread and one that ignores SIGTERM: 0.11.2
+missed the first and left both running; this code ended both. A real Questlog
+in this state has not been observed here.
+
 ## 7. Failure modes
 
 | Symptom | Cause | Where to look |
@@ -2198,6 +2243,7 @@ one** — §6.4.
 | update news in the tray menu (§6.6) | `UpdateNewsTest` in `tests/test_update.py`, `TrayNewsTest` in `tests/test_launcher.py`; on KDE, start `python3 -m a2qlinux.tray` with a pipe on stdin, write `news <short>\t<full>`, and read the menu back with `busctl --user call <its bus name> /MenuBar com.canonical.dbusmenu GetLayout -- iias 0 -1 0` (the tooltip: `get-property … /StatusNotifierItem org.kde.StatusNotifierItem ToolTip`) |
 | KDE overlays (§6.8) | `tests/test_kde_overlays.py` runs against stand-ins for KDE's config tools and `dbus-send`, and, where `kwriteconfig6` is installed, checks with the real tools that removal gives the rule file back byte for byte; on the desktop, a one-off KWin script that prints the HUD's `layer` and `opacity` shows what KWin applied |
 | folder handler (§6.10) | `tests/test_open_folders.py` (the setup step against a stand-in for `questlog_ctl.exe`; `registry_state` on `system.reg` text as Wine saves it; the value in Python equal to the one in `questlog_ctl.c`); the command itself in a throwaway prefix: `WINEPREFIX=<throwaway> wine questlog_ctl.exe folder-handler status` (then `set`, `remove`), and a test program making Chromium's call (`ShellExecuteExW`, verb `explore`, class `folder`, `SEE_MASK_IDLIST`) with a stand-in `xdg-open` first in `PATH` that records its argument |
+| half-dead or stubborn Questlog (§6.16) | `tests/test_leftover_questlog.py`: the scan against real child processes under an app id no game has; the stopping on stand-in PIDs with `os.kill` replaced, so no test signals a real Questlog |
 | process snapshot (§9.1) | `ProcessSnapshotTest` in `tests/test_diagnose.py` against a fake `/proc` tree (CPU time from the difference of the two readings, idle threads counted together, a process that ends between the readings); on a running Questlog, `python3 -c "from a2qlinux import diagnose; print('\n'.join(diagnose.questlog_snapshot()))"` |
 | focus hook (§6.12) | `tests/test_focus.py` (which windows are Wine's; only changes reported; `FocusFollower` passes the child's lines on and falls back to "in" with the reason logged once), `tests/test_pcap_bridge.py` (`focus`: state now and on change, token, a gone client dropped), `tests/test_launcher.py` (`install_focus_dll`; `version=n,b` only with our file); in a throwaway prefix, `WINEPREFIX=<throwaway> python3 bridge/tests/run_focus_hook_test.py <wine>`: `focus_hook_test.exe` with `version.dll` beside it starts a copy of itself that opens a window, and with a live `BridgeServer` switching in/out/in prints `other iconic no`, `yes`, `no` while its own window stays `no`, `PASS`; with `--no-dll`, `FAIL`; in the game prefix, `tools/foreground_probe.exe [seconds]` prints the foreground window, whether the game is topmost, and how many of Questlog's overlays are visible and topmost, on each change |
 | dark window edge (§6.15) | in a throwaway prefix, `WINEPREFIX=<throwaway> python3 bridge/tests/run_frame_hook_test.py <wine>`: `frame_hook_test.exe` opens windows like Questlog's and reads the colour of their edges; `PASS` when only the main window's is dark, also after a resize, a new title, a new icon and a change of activation; with `--no-dll`, `FAIL` |

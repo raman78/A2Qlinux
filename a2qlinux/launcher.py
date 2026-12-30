@@ -150,9 +150,35 @@ def program_name(pid):
     return exe_name(_read(f"/proc/{pid}/cmdline", 4096).split("\0", 1)[0])
 
 
+def process_folder(pid):
+    """Where /proc describes a process: /proc/<pid>, or one of its live threads when its main thread is dead.
+
+    Linux shows a process whose main thread has ended while others run on as
+    a zombie with an empty command line. Its live threads still carry the
+    command line and the environment (docs/ARCHITECTURE.md §6.16).
+    """
+    folder = f"/proc/{pid}"
+    if _read(f"{folder}/cmdline", 4096):
+        return folder
+    try:
+        threads = os.listdir(f"{folder}/task")
+    except OSError:
+        return folder
+    return next((f"{folder}/task/{thread}" for thread in threads
+                 if thread != str(pid) and _read(f"{folder}/task/{thread}/cmdline", 4096)), folder)
+
+
 def exe_name(argv0):
     """Lower-case file name in a Windows or Linux path."""
     return argv0.replace("\\", "/").rsplit("/", 1)[-1].lower()
+
+
+def owned_by(entry, uid):
+    """Whether a /proc entry is this user's: a cheap test that skips the kernel's own threads."""
+    try:
+        return str(entry.stat().st_uid) == uid
+    except OSError:
+        return False
 
 
 def game_processes(appid, names):
@@ -160,19 +186,27 @@ def game_processes(appid, names):
 
     The prefix is recognised from the process environment (SteamAppId or the
     compatdata path), so a program of the same name elsewhere is not counted.
+    A Questlog process whose main thread is dead counts while any of its
+    threads lives; other programs are not looked at that closely.
     """
     found = {name: set() for name in names}
     uid = str(os.getuid())
     for entry in os.scandir("/proc"):
         if not entry.name.isdigit():
             continue
+        folder = f"/proc/{entry.name}"
         name = program_name(entry.name)
+        if not name and "questlog.exe" in found and owned_by(entry, uid):
+            folder = process_folder(entry.name)
+            name = exe_name(_read(f"{folder}/cmdline", 4096).split("\0", 1)[0])
+            if name != "questlog.exe":
+                continue
         if name not in found:
             continue
-        status = dict(line.split(":", 1) for line in _read(f"/proc/{entry.name}/status").splitlines() if ":" in line)
+        status = dict(line.split(":", 1) for line in _read(f"{folder}/status").splitlines() if ":" in line)
         if status.get("Uid", "").split()[:1] != [uid] or status.get("State", "").strip()[:1] in {"Z", "X"}:
             continue
-        env = dict(item.split("=", 1) for item in _read(f"/proc/{entry.name}/environ").split("\0") if "=" in item)
+        env = dict(item.split("=", 1) for item in _read(f"{folder}/environ").split("\0") if "=" in item)
         in_game = any(env.get(key) == str(appid) for key in ("SteamAppId", "STEAM_APPID", "SteamGameId"))
         compat = env.get("STEAM_COMPAT_DATA_PATH", "")
         in_game |= bool(compat) and Path(compat).name == str(appid)
@@ -1135,12 +1169,8 @@ def wait_for_questlog_exit(saved_note, *, deadline=None):
             break
         time.sleep(min(0.5, remaining))
     log(f"Questlog was still running after {QUESTLOG_QUIT_WAIT} s ({saved_note}). "
-        "Sending SIGTERM to its remaining processes.")
-    for pid in left:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
+        "Stopping its remaining processes.")
+    stop_questlog_processes()
 
 
 def session_wineserver(prefix):
@@ -1361,7 +1391,7 @@ def running_questlog_state(pids):
     """
     if not pids:
         return None
-    fed = any("QUESTLOG_PROTON_BRIDGE=" in _read(f"/proc/{pid}/environ") for pid in pids)
+    fed = any("QUESTLOG_PROTON_BRIDGE=" in _read(f"{process_folder(pid)}/environ") for pid in pids)
     return "orphaned" if fed else "outside"
 
 
@@ -1493,7 +1523,7 @@ def questlog_process_states():
     """
     states = []
     for pid in game_processes(APPID, ["questlog.exe"])["questlog.exe"]:
-        helper = "\0--type=" in _read(f"/proc/{pid}/cmdline", 4096)
+        helper = "\0--type=" in _read(f"{process_folder(pid)}/cmdline", 4096)
         threads = next((int(line.split(":", 1)[1]) for line in _read(f"/proc/{pid}/status").splitlines()
                         if line.startswith("Threads:")), 0)
         states.append((pid, helper, threads))
@@ -1567,14 +1597,12 @@ class StartWatch:
 
 
 HUNG_END_WAIT = 5    # s for a hung Questlog's processes to go after SIGTERM, before SIGKILL
+KILL_WAIT = 2        # s for them to go after SIGKILL
 
 
-def end_hung_questlog():
-    """End a Questlog that hung at its start: SIGTERM to all its processes, SIGKILL after HUNG_END_WAIT.
+def stop_questlog_processes():
+    """SIGTERM to all of Questlog's processes, SIGKILL to those left after HUNG_END_WAIT. True if none is left.
 
-    It has not got to any game data yet, so nothing is waiting to be saved,
-    and the session end of §6.4 is no use here: sent to a Questlog still
-    starting, it was ignored for the whole QUESTLOG_QUIT_WAIT (measured).
     Questlog only (I2): the game's session is held by Questlog's launch (§5.1).
     """
     def signal_all(signum):
@@ -1586,15 +1614,52 @@ def end_hung_questlog():
                 pass
         return pids
 
+    def gone_within(seconds):
+        deadline = time.monotonic() + seconds
+        while game_processes(APPID, ["questlog.exe"])["questlog.exe"]:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.2)
+        return True
+
     ended = signal_all(signal.SIGTERM)
+    if gone_within(HUNG_END_WAIT):
+        log(f"Questlog's {len(ended)} process(es) ended.")
+        return True
+    left = signal_all(signal.SIGKILL)
+    if gone_within(KILL_WAIT):
+        log(f"{len(left)} of Questlog's processes were still there {HUNG_END_WAIT} s after SIGTERM; killed them.")
+        return True
+    log(f"Questlog's processes could not be stopped, not even with SIGKILL: "
+        f"{', '.join(map(str, sorted(game_processes(APPID, ['questlog.exe'])['questlog.exe'])))}.")
+    return False
+
+
+def end_hung_questlog():
+    """End a Questlog that hung at its start.
+
+    It has not got to any game data yet, so nothing is waiting to be saved,
+    and the session end of §6.4 is no use here: sent to a Questlog still
+    starting, it was ignored for the whole QUESTLOG_QUIT_WAIT (measured).
+    """
+    stop_questlog_processes()
+
+
+def end_leftover_helpers():
+    """After Questlog ended by itself: stop helpers it left behind, which can keep a frozen window on screen.
+
+    Only when nothing but helpers (`--type=`) is left. With a main process
+    there, Questlog has started itself again, and it is left alone.
+    """
     deadline = time.monotonic() + HUNG_END_WAIT
-    while time.monotonic() < deadline:
-        if not game_processes(APPID, ["questlog.exe"])["questlog.exe"]:
-            log(f"Questlog's {len(ended)} process(es) ended.")
+    while states := questlog_process_states():
+        if not all(helper for _, helper, _ in states):
+            return
+        if time.monotonic() >= deadline:
+            log(f"Questlog has ended but left {len(states)} of its helper processes behind; stopping them.")
+            stop_questlog_processes()
             return
         time.sleep(0.2)
-    left = signal_all(signal.SIGKILL)
-    log(f"{len(left)} of Questlog's processes were still there {HUNG_END_WAIT} s after SIGTERM; killed them.")
 
 
 def launch_questlog(executable, server, wine, log_path, hidden=False, hold_session=True):
@@ -1944,6 +2009,7 @@ def main(argv=None, *, status_window=True):
                             continue
                 time.sleep(0.5)
             log(f"Questlog has exited (code {questlog.returncode}); its output is in {log_path}.")
+            end_leftover_helpers()
             return 0
         finally:
             if tray:

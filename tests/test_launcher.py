@@ -1200,13 +1200,15 @@ class CloseQuestlogTest(unittest.TestCase):
                 clock.monotonic.side_effect = lambda: now
                 clock.sleep.side_effect = advance
                 self.helper.communicate.side_effect = control
-                self.processes.return_value = {"questlog.exe": {101}, "other.exe": {102}}
+                left, stopped_at = {101}, []
+                self.processes.side_effect = lambda *_: {"questlog.exe": set(left), "other.exe": {102}}
                 self.stop.reset_mock()
+                self.stop.side_effect = lambda pid, _: (stopped_at.append(now), left.discard(pid))
                 self.stop_group.reset_mock()
                 q.close_questlog(self.wine, self.log_path, "AION 2 has been closed for 15 s")
-                self.assertAlmostEqual(now, 20)
+                self.assertEqual([round(at, 6) for at in stopped_at], [20])
                 self.stop.assert_called_once_with(101, q.signal.SIGTERM)
-                self.assertIn("SIGTERM", self.logged[-1])
+                self.assertIn("still running after 20 s", self.logged[-2])
                 if duration > 20:
                     self.assertTrue(self.start.call_args.kwargs["start_new_session"])
                     self.stop_group.assert_called_once_with(103, q.signal.SIGKILL)
@@ -1459,7 +1461,7 @@ class OrphanedQuestlogTest(unittest.TestCase):
     def test_state_from_the_environment(self):
         from unittest import mock
         environ = {101: "PATH=/usr/bin\0QUESTLOG_PROTON_BRIDGE=127.0.0.1:1:t\0", 102: "PATH=/usr/bin\0"}
-        with mock.patch.object(q, "_read", lambda path: environ[int(path.split("/")[2])]):
+        with mock.patch.object(q, "_read", lambda path, limit=0: environ[int(path.split("/")[2])]):
             self.assertEqual(q.running_questlog_state({101, 102}), "orphaned")
             self.assertEqual(q.running_questlog_state({102}), "outside")
         self.assertIsNone(q.running_questlog_state(set()))
