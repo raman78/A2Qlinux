@@ -161,6 +161,7 @@ class LauncherEndTest(unittest.TestCase):
                 (q.config, "load", lambda: settings),
                 (q, "log", logged.append), (q, "session_lock", mock.Mock()), (q, "LOG_FILE", mock.Mock()),
                 (q.signal, "signal", mock.Mock()), (proton, "Wine", mock.Mock()),
+                (q.os, "geteuid", lambda: 1000),      # CI runs as root, which the launcher refuses
                 (q, "game_prefix", lambda _: folder), (q, "running_game_proton", lambda _: None),
                 (q, "system_dumpcap", mock.Mock()), (pcap_bridge, "BridgeServer", mock.Mock()),
                 (focus, "FocusFollower", mock.Mock()), (q, "Captures", mock.Mock()), (q, "Tray", mock.Mock()),
