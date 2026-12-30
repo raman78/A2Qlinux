@@ -3,7 +3,7 @@
 What changed for players, release by release. Technical details are in
 `docs/ARCHITECTURE.md`.
 
-## [Unreleased]
+## [0.11.3] — 2026-12-30
 
 ### Fixed
 - Quit Questlog, or a new start of A2Qlinux, also clears a Questlog that has
